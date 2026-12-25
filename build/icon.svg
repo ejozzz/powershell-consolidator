@@ -1,0 +1,35 @@
+<svg width="512" height="512" viewBox="0 0 512 512" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="tileBg" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#1B1B20" />
+      <stop offset="100%" stop-color="#0D0D10" />
+    </linearGradient>
+    <linearGradient id="outerRim" x1="256" y1="24" x2="256" y2="488" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#4A4A55" />
+      <stop offset="50%" stop-color="#2D2D34" />
+      <stop offset="100%" stop-color="#1F1F25" />
+    </linearGradient>
+    <linearGradient id="innerRing" x1="256" y1="52" x2="256" y2="460" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#32323B" />
+      <stop offset="100%" stop-color="#1B1B20" />
+    </linearGradient>
+    <linearGradient id="emblemFill" x1="256" y1="167" x2="256" y2="345" gradientUnits="userSpaceOnUse">
+      <stop offset="0%" stop-color="#F4F4F7" />
+      <stop offset="100%" stop-color="#D7D7DE" />
+    </linearGradient>
+  </defs>
+
+  <!-- Outer obsidian squircle tile -->
+  <rect x="24" y="24" width="464" height="464" rx="106" fill="url(#tileBg)" stroke="url(#outerRim)" stroke-width="6" />
+
+  <!-- Subtle machined inner titanium hairline -->
+  <rect x="52" y="52" width="408" height="408" rx="82" fill="none" stroke="url(#innerRing)" stroke-width="2.5" />
+
+  <!-- Precision chevron fused with three aligned workspace bars -->
+  <g fill="url(#emblemFill)">
+    <polygon points="116,190 139,167 228,256 139,345 116,322 182,256" />
+    <polygon points="173,167 396,167 396,207 213,207" />
+    <polygon points="242,236 396,236 396,276 242,276 262,256" />
+    <polygon points="213,305 396,305 396,345 173,345" />
+  </g>
+</svg>

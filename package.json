@@ -1,0 +1,87 @@
+{
+  "name": "powershell-consolidator",
+  "version": "1.0.0",
+  "description": "Consolidated multi-project PowerShell workbench built with Electron, Vite, React, and TypeScript.",
+  "author": "ejo personal",
+  "license": "MIT",
+  "main": "dist-electron/main.js",
+  "scripts": {
+    "dev": "concurrently -k -n VITE,ELECTRON -c cyan,yellow \"npm run dev:vite\" \"npm run dev:electron\"",
+    "dev:vite": "vite --port 5179 --strictPort",
+    "dev:electron": "npm run build:icons && npm run build:electron && wait-on http://127.0.0.1:5179 && cross-env VITE_DEV_SERVER_URL=http://127.0.0.1:5179 electron .",
+    "build:icons": "node scripts/build-icons.mjs",
+    "brand:electron": "node scripts/brand-electron.mjs",
+    "build:electron": "esbuild electron/main.ts electron/preload.ts --bundle --platform=node --format=cjs --outdir=dist-electron --external:electron --external:node-pty",
+    "build": "npm run build:icons && tsc --noEmit && vite build && npm run build:electron",
+    "start": "npm run build:icons && npm run build:electron && electron .",
+    "run:app": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/run.ps1",
+    "shortcut": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/create-shortcut.ps1 -StartMenu",
+    "dist:win": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.powershell-consolidator.app",
+    "productName": "PowerShell Consolidator",
+    "directories": {
+      "buildResources": "build",
+      "output": "release"
+    },
+    "files": [
+      "dist/**/*",
+      "dist-electron/**/*",
+      "package.json"
+    ],
+    "extraResources": [
+      {
+        "from": "build/icon.ico",
+        "to": "icon.ico"
+      },
+      {
+        "from": "build/icon.png",
+        "to": "icon.png"
+      }
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "target": [
+        "nsis",
+        "portable"
+      ]
+    },
+    "nsis": {
+      "installerIcon": "build/icon.ico",
+      "uninstallerIcon": "build/icon.ico",
+      "installerHeaderIcon": "build/icon.ico",
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true
+    },
+    "mac": {
+      "icon": "build/icon.png"
+    },
+    "linux": {
+      "icon": "build/icon.png"
+    }
+  },
+  "dependencies": {
+    "@xterm/addon-fit": "^0.10.0",
+    "@xterm/addon-search": "^0.15.0",
+    "@xterm/addon-web-links": "^0.11.0",
+    "@xterm/xterm": "^5.5.0",
+    "lucide-react": "^0.475.0",
+    "react": "^18.3.1",
+    "react-dom": "^18.3.1"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.5",
+    "@types/react": "^18.3.18",
+    "@types/react-dom": "^18.3.5",
+    "@vitejs/plugin-react": "^4.3.4",
+    "concurrently": "^9.1.2",
+    "cross-env": "^7.0.3",
+    "electron": "^34.2.0",
+    "electron-builder": "^26.18.0",
+    "esbuild": "^0.24.2",
+    "typescript": "^5.7.3",
+    "vite": "^6.4.6",
+    "wait-on": "^8.0.2"
+  }
+}

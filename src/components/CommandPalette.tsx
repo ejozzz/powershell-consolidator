@@ -1,0 +1,259 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Folder,
+  FolderPlus,
+  Play,
+  Plus,
+  RotateCw,
+  Search,
+  Terminal,
+} from 'lucide-react';
+import type { ProjectEntry, ProjectMeta } from '../types';
+
+export interface PaletteItem {
+  id: string;
+  group: 'Projects' | 'Commands' | 'Actions';
+  label: string;
+  detail?: string;
+  shortcut?: string;
+  icon: 'project' | 'script' | 'action' | 'shell' | 'add' | 'restart';
+  run: () => void;
+}
+
+interface CommandPaletteProps {
+  open: boolean;
+  projects: ProjectEntry[];
+  activeProject: ProjectEntry | null;
+  activeMeta: ProjectMeta | undefined;
+  onClose: () => void;
+  onSelectProject: (projectId: string) => void;
+  onAddProjects: () => void;
+  onNewShell: () => void;
+  onRunCommand: (cmd: string) => void;
+  onToggleSidebar: () => void;
+  onToggleDrawer: () => void;
+  onRestartActive: () => void;
+}
+
+export const CommandPalette: React.FC<CommandPaletteProps> = ({
+  open,
+  projects,
+  activeProject,
+  activeMeta,
+  onClose,
+  onSelectProject,
+  onAddProjects,
+  onNewShell,
+  onRunCommand,
+  onToggleSidebar,
+  onToggleDrawer,
+  onRestartActive,
+}) => {
+  const [query, setQuery] = useState('');
+  const [selectedIndex, setSelectedIndex] = useState(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (open) {
+      setQuery('');
+      setSelectedIndex(0);
+      requestAnimationFrame(() => inputRef.current?.focus());
+    }
+  }, [open]);
+
+  const items = useMemo<PaletteItem[]>(() => {
+    const list: PaletteItem[] = [];
+
+    for (const p of projects) {
+      list.push({
+        id: `proj_${p.id}`,
+        group: 'Projects',
+        label: p.name,
+        detail: p.path,
+        icon: 'project',
+        run: () => onSelectProject(p.id),
+      });
+    }
+
+    if (activeProject) {
+      for (const pinned of activeProject.pinnedCommands) {
+        list.push({
+          id: `pin_${pinned.id}`,
+          group: 'Commands',
+          label: pinned.label,
+          detail: pinned.command,
+          icon: 'script',
+          run: () => onRunCommand(pinned.command),
+        });
+      }
+
+      if (activeMeta) {
+        for (const [name, script] of Object.entries(activeMeta.npmScripts)) {
+          list.push({
+            id: `npm_${name}`,
+            group: 'Commands',
+            label: `npm run ${name}`,
+            detail: script,
+            icon: 'script',
+            run: () => onRunCommand(`npm run ${name}`),
+          });
+        }
+      }
+    }
+
+    list.push(
+      {
+        id: 'act_add_folder',
+        group: 'Actions',
+        label: 'Add Project Folder...',
+        shortcut: 'Ctrl+Shift+O',
+        icon: 'add',
+        run: onAddProjects,
+      },
+      {
+        id: 'act_new_shell',
+        group: 'Actions',
+        label: 'New PowerShell Tab',
+        shortcut: 'Ctrl+Shift+N',
+        icon: 'shell',
+        run: onNewShell,
+      },
+      {
+        id: 'act_restart_shell',
+        group: 'Actions',
+        label: 'Restart Active PowerShell Session',
+        icon: 'restart',
+        run: onRestartActive,
+      },
+      {
+        id: 'act_toggle_sidebar',
+        group: 'Actions',
+        label: 'Toggle Projects Sidebar',
+        shortcut: 'Ctrl+B',
+        icon: 'action',
+        run: onToggleSidebar,
+      },
+      {
+        id: 'act_toggle_drawer',
+        group: 'Actions',
+        label: 'Toggle Runbook & Scripts Drawer',
+        shortcut: 'Ctrl+J',
+        icon: 'action',
+        run: onToggleDrawer,
+      }
+    );
+
+    const q = query.trim().toLowerCase();
+    if (!q) return list;
+    return list.filter(
+      (item) =>
+        item.label.toLowerCase().includes(q) ||
+        (item.detail && item.detail.toLowerCase().includes(q)) ||
+        item.group.toLowerCase().includes(q)
+    );
+  }, [
+    projects,
+    activeProject,
+    activeMeta,
+    query,
+    onSelectProject,
+    onAddProjects,
+    onNewShell,
+    onRunCommand,
+    onToggleSidebar,
+    onToggleDrawer,
+    onRestartActive,
+  ]);
+
+  useEffect(() => {
+    setSelectedIndex(0);
+  }, [query]);
+
+  if (!open) return null;
+
+  const executeItem = (item: PaletteItem | undefined) => {
+    if (!item) return;
+    onClose();
+    item.run();
+  };
+
+  const renderIcon = (kind: PaletteItem['icon']) => {
+    switch (kind) {
+      case 'project':
+        return <Folder size={13} />;
+      case 'script':
+        return <Play size={12} />;
+      case 'shell':
+        return <Plus size={13} />;
+      case 'add':
+        return <FolderPlus size={13} />;
+      case 'restart':
+        return <RotateCw size={12} />;
+      default:
+        return <Terminal size={12} />;
+    }
+  };
+
+  return (
+    <div className="palette-backdrop" onMouseDown={onClose}>
+      <div className="palette-dialog" onMouseDown={(e) => e.stopPropagation()}>
+        <div className="palette-input-row">
+          <Search size={14} className="palette-search-icon" />
+          <input
+            ref={inputRef}
+            type="text"
+            placeholder="Switch project, run script, or type a command..."
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape') {
+                e.preventDefault();
+                onClose();
+              } else if (e.key === 'ArrowDown') {
+                e.preventDefault();
+                setSelectedIndex((i) => (items.length ? (i + 1) % items.length : 0));
+              } else if (e.key === 'ArrowUp') {
+                e.preventDefault();
+                setSelectedIndex((i) =>
+                  items.length ? (i - 1 + items.length) % items.length : 0
+                );
+              } else if (e.key === 'Enter') {
+                e.preventDefault();
+                executeItem(items[selectedIndex]);
+              }
+            }}
+          />
+          <kbd className="kbd">ESC</kbd>
+        </div>
+
+        <div className="palette-list">
+          {items.length === 0 ? (
+            <div className="palette-empty">No matching projects or commands</div>
+          ) : (
+            items.map((item, idx) => {
+              const prevGroup = idx > 0 ? items[idx - 1].group : null;
+              const showHeader = item.group !== prevGroup;
+              const isSelected = idx === selectedIndex;
+
+              return (
+                <React.Fragment key={item.id}>
+                  {showHeader && <div className="palette-group">{item.group}</div>}
+                  <button
+                    className={`palette-row ${isSelected ? 'selected' : ''}`}
+                    onMouseEnter={() => setSelectedIndex(idx)}
+                    onClick={() => executeItem(item)}
+                  >
+                    <span className="palette-row-icon">{renderIcon(item.icon)}</span>
+                    <span className="palette-row-label">{item.label}</span>
+                    {item.detail && <span className="palette-row-detail">{item.detail}</span>}
+                    {item.shortcut && <kbd className="kbd">{item.shortcut}</kbd>}
+                  </button>
+                </React.Fragment>
+              );
+            })
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
