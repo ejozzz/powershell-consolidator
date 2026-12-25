@@ -1,6 +1,6 @@
 {
   "name": "powershell-consolidator",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Consolidated multi-project PowerShell workbench built with Electron, Vite, React, and TypeScript.",
   "author": "ejo personal",
   "license": "MIT",
@@ -58,6 +58,9 @@
       "installerHeaderIcon": "build/icon.ico",
       "createDesktopShortcut": true,
       "createStartMenuShortcut": true
+    },
+    "portable": {
+      "artifactName": "${productName} Portable ${version}.${ext}"
     },
     "mac": {
       "icon": "build/icon.png"

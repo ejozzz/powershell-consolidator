@@ -25,6 +25,13 @@ import type { PersistedState, ShellType, WindowBounds } from '../src/types';
 const APP_NAME = 'PowerShell Consolidator';
 const APP_USER_MODEL_ID = 'com.powershell-consolidator.app';
 
+// Must run BEFORE requestSingleInstanceLock() so userData/lockfile always use the branded folder
+app.setName(APP_NAME);
+app.setPath('userData', path.join(app.getPath('appData'), APP_NAME));
+if (process.platform === 'win32') {
+  app.setAppUserModelId(APP_USER_MODEL_ID);
+}
+
 let mainWindow: BrowserWindow | null = null;
 let shellManager: ShellManager | null = null;
 let tray: Tray | null = null;
@@ -67,11 +74,6 @@ function scheduleSaveBounds(): void {
     boundsSaveTimer = null;
     captureAndSaveBounds();
   }, 250);
-}
-
-app.setName(APP_NAME);
-if (process.platform === 'win32') {
-  app.setAppUserModelId(APP_USER_MODEL_ID);
 }
 
 function resolveAppIconPath(): string | undefined {

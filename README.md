@@ -4,8 +4,8 @@ A multi-project PowerShell desktop workbench built with Electron, Vite, React, T
 
 ## Download (Windows)
 Grab the latest installer or portable executable from **[GitHub Releases](https://github.com/ejozzz/powershell-consolidator/releases/latest)**:
-- **Installer:** `PowerShell.Consolidator.Setup.1.2.0.exe` (one-click per-user install with Desktop and Start Menu shortcuts)
-- **Portable:** `PowerShell.Consolidator.1.2.0.exe` (standalone, no install required)
+- **Installer:** `PowerShell.Consolidator.Setup.1.2.1.exe` (one-click per-user install with Desktop and Start Menu shortcuts)
+- **Portable:** `PowerShell.Consolidator.Portable.1.2.1.exe` (standalone, no install required)
 
 > Builds are currently unsigned, so Windows SmartScreen may show a warning on first launch.
 
