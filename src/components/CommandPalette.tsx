@@ -1,9 +1,11 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  Columns2,
   Folder,
   FolderPlus,
   Play,
   Plus,
+  Radio,
   RotateCw,
   Search,
   Terminal,
@@ -16,7 +18,7 @@ export interface PaletteItem {
   label: string;
   detail?: string;
   shortcut?: string;
-  icon: 'project' | 'script' | 'action' | 'shell' | 'add' | 'restart';
+  icon: 'project' | 'script' | 'action' | 'shell' | 'add' | 'restart' | 'broadcast' | 'split';
   run: () => void;
 }
 
@@ -32,6 +34,8 @@ interface CommandPaletteProps {
   onRunCommand: (cmd: string) => void;
   onToggleSidebar: () => void;
   onToggleDrawer: () => void;
+  onToggleSplit: () => void;
+  onOpenBroadcast: () => void;
   onRestartActive: () => void;
 }
 
@@ -47,6 +51,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onRunCommand,
   onToggleSidebar,
   onToggleDrawer,
+  onToggleSplit,
+  onOpenBroadcast,
   onRestartActive,
 }) => {
   const [query, setQuery] = useState('');
@@ -119,6 +125,22 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         run: onNewShell,
       },
       {
+        id: 'act_broadcast',
+        group: 'Actions',
+        label: 'Broadcast Command to Projects...',
+        shortcut: 'Ctrl+Shift+B',
+        icon: 'broadcast',
+        run: onOpenBroadcast,
+      },
+      {
+        id: 'act_toggle_split',
+        group: 'Actions',
+        label: 'Toggle Split Pane',
+        shortcut: 'Ctrl+\\',
+        icon: 'split',
+        run: onToggleSplit,
+      },
+      {
         id: 'act_restart_shell',
         group: 'Actions',
         label: 'Restart Active PowerShell Session',
@@ -162,6 +184,8 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onRunCommand,
     onToggleSidebar,
     onToggleDrawer,
+    onToggleSplit,
+    onOpenBroadcast,
     onRestartActive,
   ]);
 
@@ -189,6 +213,10 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         return <FolderPlus size={13} />;
       case 'restart':
         return <RotateCw size={12} />;
+      case 'broadcast':
+        return <Radio size={12} />;
+      case 'split':
+        return <Columns2 size={12} />;
       default:
         return <Terminal size={12} />;
     }

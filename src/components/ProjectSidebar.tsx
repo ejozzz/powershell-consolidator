@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { FolderOpen, FolderPlus, Plus, Search, X } from 'lucide-react';
+import { FolderOpen, FolderPlus, Plus, Radio, Search, X } from 'lucide-react';
 import type { ProjectEntry, ProjectMeta } from '../types';
 
 interface ProjectSidebarProps {
@@ -11,6 +11,7 @@ interface ProjectSidebarProps {
   unreadByProject: Record<string, boolean>;
   onSelectProject: (projectId: string) => void;
   onAddProjects: () => void;
+  onOpenBroadcast: () => void;
   onNewShellForProject: (projectId: string) => void;
   onRemoveProject: (projectId: string) => void;
 }
@@ -24,6 +25,7 @@ export const ProjectSidebar: React.FC<ProjectSidebarProps> = ({
   unreadByProject,
   onSelectProject,
   onAddProjects,
+  onOpenBroadcast,
   onNewShellForProject,
   onRemoveProject,
 }) => {
@@ -41,14 +43,26 @@ export const ProjectSidebar: React.FC<ProjectSidebarProps> = ({
     <aside className={`sidebar ${open ? '' : 'collapsed'}`}>
       <div className="sidebar-header">
         <span className="section-heading">Workspaces</span>
-        <button
-          className="subtle-icon-btn"
-          onClick={onAddProjects}
-          title="Add project folder (Ctrl+Shift+O)"
-          aria-label="Add project folder"
-        >
-          <FolderPlus size={14} />
-        </button>
+        <div className="sidebar-header-actions">
+          {projects.length > 0 && (
+            <button
+              className="subtle-icon-btn"
+              onClick={onOpenBroadcast}
+              title="Broadcast command to projects (Ctrl+Shift+B)"
+              aria-label="Broadcast command"
+            >
+              <Radio size={13} />
+            </button>
+          )}
+          <button
+            className="subtle-icon-btn"
+            onClick={onAddProjects}
+            title="Add project folder (Ctrl+Shift+O)"
+            aria-label="Add project folder"
+          >
+            <FolderPlus size={14} />
+          </button>
+        </div>
       </div>
 
       {projects.length > 4 && (

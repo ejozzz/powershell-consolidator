@@ -6,6 +6,7 @@ import { TerminalWorkspace } from './components/TerminalWorkspace';
 import { ProjectDrawer } from './components/ProjectDrawer';
 import { StatusBar } from './components/StatusBar';
 import { CommandPalette } from './components/CommandPalette';
+import { BroadcastModal, type BroadcastResult } from './components/BroadcastModal';
 import { BrandMarkIcon } from './components/Icons';
 import type { TerminalPaneHandle } from './components/TerminalPane';
 import type {
@@ -13,6 +14,7 @@ import type {
   PinnedCommand,
   ProjectEntry,
   ProjectMeta,
+  SavedTab,
   ShellSessionInfo,
   ShellType,
 } from './types';
@@ -37,15 +39,26 @@ export const App: React.FC = () => {
   const [activeSessionIdByProject, setActiveSessionIdByProject] = useState<Record<string, string>>(
     {}
   );
+  const [splitSessionIdByProject, setSplitSessionIdByProject] = useState<
+    Record<string, string | null>
+  >({});
+  const [focusedPaneByProject, setFocusedPaneByProject] = useState<
+    Record<string, 'left' | 'right'>
+  >({});
   const [unreadByProject, setUnreadByProject] = useState<Record<string, boolean>>({});
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [broadcastOpen, setBroadcastOpen] = useState(false);
   const [hydrated, setHydrated] = useState(false);
 
   const paneHandlesRef = useRef<Map<string, TerminalPaneHandle>>(new Map());
   const activeProjectIdRef = useRef<string | null>(null);
   const sessionsRef = useRef<ShellSessionInfo[]>([]);
+  const restoredProjectsRef = useRef<Set<string>>(new Set());
+  const savedTabsCacheRef = useRef<Record<string, SavedTab[]>>({});
+  const savedActiveIdxCacheRef = useRef<Record<string, number>>({});
+  const savedSplitIdxCacheRef = useRef<Record<string, number | null>>({});
 
   activeProjectIdRef.current = activeProjectId;
   sessionsRef.current = sessions;
@@ -56,7 +69,11 @@ export const App: React.FC = () => {
   }, []);
 
   const createSessionForProject = useCallback(
-    async (project: ProjectEntry, shellType?: ShellType) => {
+    async (
+      project: ProjectEntry,
+      shellType?: ShellType,
+      options?: { title?: string; activate?: boolean }
+    ) => {
       const existingCount = sessionsRef.current.filter((s) => s.projectId === project.id).length;
       const sessionId = makeId('sh');
       const chosenShell = shellType ?? project.preferredShell ?? defaultShell;
@@ -70,17 +87,66 @@ export const App: React.FC = () => {
 
       const titledSession: ShellSessionInfo = {
         ...created,
-        title: `pwsh ${existingCount + 1}`,
+        title: options?.title ?? `pwsh ${existingCount + 1}`,
       };
 
       setSessions((prev) => [...prev, titledSession]);
-      setActiveSessionIdByProject((prev) => ({
-        ...prev,
-        [project.id]: titledSession.sessionId,
-      }));
+      if (options?.activate !== false) {
+        setActiveSessionIdByProject((prev) => ({
+          ...prev,
+          [project.id]: titledSession.sessionId,
+        }));
+      }
       return titledSession;
     },
     [defaultShell]
+  );
+
+  const ensureProjectSessions = useCallback(
+    async (project: ProjectEntry) => {
+      const existing = sessionsRef.current.filter((s) => s.projectId === project.id);
+      if (existing.length > 0) return existing[0];
+
+      const savedTabs = !restoredProjectsRef.current.has(project.id)
+        ? savedTabsCacheRef.current[project.id]
+        : undefined;
+      restoredProjectsRef.current.add(project.id);
+
+      if (savedTabs && savedTabs.length > 0) {
+        const createdList: ShellSessionInfo[] = [];
+        for (const tab of savedTabs) {
+          const created = await createSessionForProject(project, tab.shellType, {
+            title: tab.title,
+            activate: false,
+          });
+          createdList.push(created);
+        }
+
+        const savedActiveIdx = savedActiveIdxCacheRef.current[project.id] ?? 0;
+        const safeActiveIdx =
+          savedActiveIdx >= 0 && savedActiveIdx < createdList.length ? savedActiveIdx : 0;
+        const activeId = createdList[safeActiveIdx].sessionId;
+        setActiveSessionIdByProject((prev) => ({ ...prev, [project.id]: activeId }));
+
+        const savedSplitIdx = savedSplitIdxCacheRef.current[project.id];
+        if (
+          typeof savedSplitIdx === 'number' &&
+          savedSplitIdx >= 0 &&
+          savedSplitIdx < createdList.length &&
+          savedSplitIdx !== safeActiveIdx
+        ) {
+          setSplitSessionIdByProject((prev) => ({
+            ...prev,
+            [project.id]: createdList[savedSplitIdx].sessionId,
+          }));
+        }
+
+        return createdList[safeActiveIdx];
+      }
+
+      return createSessionForProject(project);
+    },
+    [createSessionForProject]
   );
 
   useEffect(() => {
@@ -98,6 +164,12 @@ export const App: React.FC = () => {
         : 'powershell';
       setDefaultShell(saved.defaultShell || bestShell);
       setProjects(saved.projects);
+      if (typeof saved.sidebarOpen === 'boolean') setSidebarOpen(saved.sidebarOpen);
+      if (typeof saved.drawerOpen === 'boolean') setDrawerOpen(saved.drawerOpen);
+
+      savedTabsCacheRef.current = { ...(saved.savedTabsByProject ?? {}) };
+      savedActiveIdxCacheRef.current = { ...(saved.activeTabIndexByProject ?? {}) };
+      savedSplitIdxCacheRef.current = { ...(saved.splitTabIndexByProject ?? {}) };
 
       const initialActive =
         saved.activeProjectId && saved.projects.some((p) => p.id === saved.activeProjectId)
@@ -110,7 +182,7 @@ export const App: React.FC = () => {
 
       const activeProj = saved.projects.find((p) => p.id === initialActive);
       if (activeProj) {
-        await createSessionForProject(activeProj);
+        await ensureProjectSessions(activeProj);
       }
     })();
 
@@ -121,12 +193,69 @@ export const App: React.FC = () => {
 
   useEffect(() => {
     if (!hydrated) return;
+
+    const savedTabsByProject: Record<string, SavedTab[]> = { ...savedTabsCacheRef.current };
+    const activeTabIndexByProject: Record<string, number> = { ...savedActiveIdxCacheRef.current };
+    const splitTabIndexByProject: Record<string, number | null> = {
+      ...savedSplitIdxCacheRef.current,
+    };
+
+    const validProjectIds = new Set(projects.map((p) => p.id));
+    for (const key of Object.keys(savedTabsByProject)) {
+      if (!validProjectIds.has(key)) {
+        delete savedTabsByProject[key];
+        delete activeTabIndexByProject[key];
+        delete splitTabIndexByProject[key];
+      }
+    }
+
+    for (const proj of projects) {
+      const projSessions = sessions.filter((s) => s.projectId === proj.id);
+      if (projSessions.length > 0) {
+        savedTabsByProject[proj.id] = projSessions.map((s) => ({
+          title: s.title,
+          shellType: s.shellType,
+        }));
+        const activeId = activeSessionIdByProject[proj.id];
+        const activeIdx = projSessions.findIndex((s) => s.sessionId === activeId);
+        activeTabIndexByProject[proj.id] = activeIdx >= 0 ? activeIdx : 0;
+
+        const splitId = splitSessionIdByProject[proj.id];
+        const splitIdx = splitId ? projSessions.findIndex((s) => s.sessionId === splitId) : -1;
+        splitTabIndexByProject[proj.id] = splitIdx >= 0 ? splitIdx : null;
+      } else if (restoredProjectsRef.current.has(proj.id)) {
+        // User explicitly closed all tabs for this project
+        delete savedTabsByProject[proj.id];
+        delete activeTabIndexByProject[proj.id];
+        delete splitTabIndexByProject[proj.id];
+      }
+    }
+
+    savedTabsCacheRef.current = savedTabsByProject;
+    savedActiveIdxCacheRef.current = activeTabIndexByProject;
+    savedSplitIdxCacheRef.current = splitTabIndexByProject;
+
     void window.consolidator.projects.save({
       projects,
       activeProjectId,
       defaultShell,
+      sidebarOpen,
+      drawerOpen,
+      savedTabsByProject,
+      activeTabIndexByProject,
+      splitTabIndexByProject,
     });
-  }, [projects, activeProjectId, defaultShell, hydrated]);
+  }, [
+    projects,
+    activeProjectId,
+    defaultShell,
+    sidebarOpen,
+    drawerOpen,
+    sessions,
+    activeSessionIdByProject,
+    splitSessionIdByProject,
+    hydrated,
+  ]);
 
   const handleAddProjects = useCallback(async () => {
     const picked = await window.consolidator.projects.pickFolders();
@@ -178,12 +307,9 @@ export const App: React.FC = () => {
       const proj = projects.find((p) => p.id === projectId);
       if (!proj) return;
 
-      const hasSession = sessionsRef.current.some((s) => s.projectId === projectId);
-      if (!hasSession) {
-        await createSessionForProject(proj);
-      }
+      await ensureProjectSessions(proj);
     },
-    [projects, createSessionForProject]
+    [projects, ensureProjectSessions]
   );
 
   const handleRemoveProject = useCallback(async (projectId: string) => {
@@ -208,14 +334,90 @@ export const App: React.FC = () => {
       const next = prev.filter((s) => s.sessionId !== sessionId);
       if (target) {
         const remainingForProj = next.filter((s) => s.projectId === target.projectId);
-        setActiveSessionIdByProject((map) => ({
-          ...map,
-          [target.projectId]: remainingForProj[0]?.sessionId ?? '',
-        }));
+        setActiveSessionIdByProject((map) => {
+          if (map[target.projectId] !== sessionId) return map;
+          const fallback = remainingForProj[0]?.sessionId ?? '';
+          return { ...map, [target.projectId]: fallback };
+        });
+        setSplitSessionIdByProject((map) => {
+          if (map[target.projectId] !== sessionId) return map;
+          return { ...map, [target.projectId]: null };
+        });
+        setFocusedPaneByProject((map) => {
+          if (map[target.projectId] === 'right') {
+            return { ...map, [target.projectId]: 'left' };
+          }
+          return map;
+        });
       }
       return next;
     });
   }, []);
+
+  const handleSelectSessionInProject = useCallback(
+    (projectId: string, sessionId: string) => {
+      const leftId = activeSessionIdByProject[projectId];
+      const rightId = splitSessionIdByProject[projectId];
+      const isSplit =
+        Boolean(leftId && rightId && leftId !== rightId) &&
+        sessionsRef.current.some((s) => s.projectId === projectId && s.sessionId === rightId);
+      const focusedPane = isSplit ? focusedPaneByProject[projectId] ?? 'left' : 'left';
+
+      if (isSplit) {
+        if (sessionId === leftId) {
+          setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: 'left' }));
+          return;
+        }
+        if (sessionId === rightId) {
+          setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: 'right' }));
+          return;
+        }
+        if (focusedPane === 'right') {
+          setSplitSessionIdByProject((prev) => ({ ...prev, [projectId]: sessionId }));
+          return;
+        }
+      }
+
+      setActiveSessionIdByProject((prev) => ({ ...prev, [projectId]: sessionId }));
+    },
+    [activeSessionIdByProject, splitSessionIdByProject, focusedPaneByProject]
+  );
+
+  const handleToggleSplit = useCallback(
+    async (projectId: string) => {
+      const proj = projects.find((p) => p.id === projectId);
+      if (!proj) return;
+
+      const projSessions = sessionsRef.current.filter((s) => s.projectId === projectId);
+      if (projSessions.length === 0) return;
+
+      const leftId = activeSessionIdByProject[projectId] ?? projSessions[0].sessionId;
+      const currentRightId = splitSessionIdByProject[projectId];
+      const isSplit =
+        Boolean(currentRightId && currentRightId !== leftId) &&
+        projSessions.some((s) => s.sessionId === currentRightId);
+
+      if (isSplit) {
+        setSplitSessionIdByProject((prev) => ({ ...prev, [projectId]: null }));
+        setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: 'left' }));
+        return;
+      }
+
+      const other = projSessions.find((s) => s.sessionId !== leftId);
+      if (other) {
+        setSplitSessionIdByProject((prev) => ({ ...prev, [projectId]: other.sessionId }));
+        setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: 'right' }));
+        return;
+      }
+
+      const created = await createSessionForProject(proj, proj.preferredShell, {
+        activate: false,
+      });
+      setSplitSessionIdByProject((prev) => ({ ...prev, [projectId]: created.sessionId }));
+      setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: 'right' }));
+    },
+    [projects, activeSessionIdByProject, splitSessionIdByProject, createSessionForProject]
+  );
 
   const handleRestartSession = useCallback(async (sessionId: string) => {
     const target = sessionsRef.current.find((s) => s.sessionId === sessionId);
@@ -298,13 +500,51 @@ export const App: React.FC = () => {
 
   const activeSession = useMemo(() => {
     if (!activeProject) return null;
-    const activeId = activeSessionIdByProject[activeProject.id];
-    return (
-      sessions.find((s) => s.sessionId === activeId) ??
-      sessions.find((s) => s.projectId === activeProject.id) ??
-      null
-    );
-  }, [activeProject, activeSessionIdByProject, sessions]);
+    const projSessions = sessions.filter((s) => s.projectId === activeProject.id);
+    if (projSessions.length === 0) return null;
+    const leftId = activeSessionIdByProject[activeProject.id] ?? projSessions[0].sessionId;
+    const rightId = splitSessionIdByProject[activeProject.id];
+    const isSplit =
+      Boolean(rightId && rightId !== leftId) && projSessions.some((s) => s.sessionId === rightId);
+    const focusedPane = isSplit ? focusedPaneByProject[activeProject.id] ?? 'left' : 'left';
+    const targetId = isSplit && focusedPane === 'right' ? rightId : leftId;
+    return projSessions.find((s) => s.sessionId === targetId) ?? projSessions[0];
+  }, [activeProject, activeSessionIdByProject, splitSessionIdByProject, focusedPaneByProject, sessions]);
+
+  const handleBroadcast = useCallback(
+    async (projectIds: string[], command: string): Promise<Record<string, BroadcastResult>> => {
+      const results: Record<string, BroadcastResult> = {};
+      for (const projId of projectIds) {
+        const proj = projects.find((p) => p.id === projId);
+        if (!proj) {
+          results[projId] = { ok: false, note: 'missing' };
+          continue;
+        }
+        try {
+          const existing = sessionsRef.current.filter((s) => s.projectId === projId);
+          if (existing.length > 0) {
+            const preferredId = activeSessionIdByProject[projId];
+            const target = existing.find((s) => s.sessionId === preferredId) ?? existing[0];
+            paneHandlesRef.current.get(target.sessionId)?.echoAndRun(command);
+            results[projId] = { ok: true, note: 'sent' };
+          } else {
+            const created = await ensureProjectSessions(proj);
+            setTimeout(() => {
+              paneHandlesRef.current.get(created.sessionId)?.echoAndRun(command);
+            }, 350);
+            results[projId] = { ok: true, note: 'started & sent' };
+          }
+        } catch (err) {
+          results[projId] = {
+            ok: false,
+            note: err instanceof Error ? err.message : 'failed',
+          };
+        }
+      }
+      return results;
+    },
+    [projects, activeSessionIdByProject, ensureProjectSessions]
+  );
 
   const handleRunCommandInActive = useCallback(
     async (command: string) => {
@@ -341,11 +581,21 @@ export const App: React.FC = () => {
         if (activeProject) {
           void createSessionForProject(activeProject);
         }
+      } else if (e.ctrlKey && e.shiftKey && e.key.toLowerCase() === 'b') {
+        e.preventDefault();
+        if (projects.length > 0) {
+          setBroadcastOpen((v) => !v);
+        }
+      } else if (e.ctrlKey && !e.shiftKey && e.key === '\\') {
+        e.preventDefault();
+        if (activeProject) {
+          void handleToggleSplit(activeProject.id);
+        }
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeProject, handleAddProjects, createSessionForProject]);
+  }, [activeProject, projects.length, handleAddProjects, createSessionForProject, handleToggleSplit]);
 
   const shellCountByProject = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -376,6 +626,7 @@ export const App: React.FC = () => {
           unreadByProject={unreadByProject}
           onSelectProject={(id) => void handleSelectProject(id)}
           onAddProjects={() => void handleAddProjects()}
+          onOpenBroadcast={() => setBroadcastOpen(true)}
           onNewShellForProject={(id) => {
             const proj = projects.find((p) => p.id === id);
             if (proj) {
@@ -427,10 +678,14 @@ export const App: React.FC = () => {
             activeProject={activeProject}
             allSessions={sessions}
             activeSessionIdByProject={activeSessionIdByProject}
+            splitSessionIdByProject={splitSessionIdByProject}
+            focusedPaneByProject={focusedPaneByProject}
             detectedShells={detectedShells}
-            onSelectSession={(projectId, sessionId) =>
-              setActiveSessionIdByProject((prev) => ({ ...prev, [projectId]: sessionId }))
+            onSelectSession={handleSelectSessionInProject}
+            onFocusPane={(projectId, pane) =>
+              setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: pane }))
             }
+            onToggleSplit={(projectId) => void handleToggleSplit(projectId)}
             onCreateSession={(projectId, shellType) => {
               const proj = projects.find((p) => p.id === projectId);
               if (proj) void createSessionForProject(proj, shellType);
@@ -483,9 +738,21 @@ export const App: React.FC = () => {
         onRunCommand={(cmd) => void handleRunCommandInActive(cmd)}
         onToggleSidebar={() => setSidebarOpen((v) => !v)}
         onToggleDrawer={() => setDrawerOpen((v) => !v)}
+        onToggleSplit={() => {
+          if (activeProject) void handleToggleSplit(activeProject.id);
+        }}
+        onOpenBroadcast={() => setBroadcastOpen(true)}
         onRestartActive={() => {
           if (activeSession) void handleRestartSession(activeSession.sessionId);
         }}
+      />
+
+      <BroadcastModal
+        open={broadcastOpen}
+        projects={projects}
+        shellCountByProject={shellCountByProject}
+        onClose={() => setBroadcastOpen(false)}
+        onBroadcast={handleBroadcast}
       />
     </div>
   );

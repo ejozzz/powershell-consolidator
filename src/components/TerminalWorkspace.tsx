@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronDown,
   ChevronUp,
+  Columns2,
   Eraser,
   Plus,
   RotateCw,
@@ -10,14 +11,18 @@ import {
   X,
 } from 'lucide-react';
 import type { DetectedShell, ProjectEntry, ShellSessionInfo, ShellType } from '../types';
-import { TerminalPane, type TerminalPaneHandle } from './TerminalPane';
+import { TerminalPane, type PaneSlot, type TerminalPaneHandle } from './TerminalPane';
 
 interface TerminalWorkspaceProps {
   activeProject: ProjectEntry | null;
   allSessions: ShellSessionInfo[];
   activeSessionIdByProject: Record<string, string>;
+  splitSessionIdByProject: Record<string, string | null>;
+  focusedPaneByProject: Record<string, 'left' | 'right'>;
   detectedShells: DetectedShell[];
   onSelectSession: (projectId: string, sessionId: string) => void;
+  onFocusPane: (projectId: string, pane: 'left' | 'right') => void;
+  onToggleSplit: (projectId: string) => void;
   onCreateSession: (projectId: string, shellType?: ShellType) => void;
   onCloseSession: (sessionId: string) => void;
   onRestartSession: (sessionId: string) => void;
@@ -34,8 +39,12 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
   activeProject,
   allSessions,
   activeSessionIdByProject,
+  splitSessionIdByProject,
+  focusedPaneByProject,
   detectedShells,
   onSelectSession,
+  onFocusPane,
+  onToggleSplit,
   onCreateSession,
   onCloseSession,
   onRestartSession,
@@ -51,14 +60,46 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
   const [editingTitle, setEditingTitle] = useState('');
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
+  const [splitRatio, setSplitRatio] = useState(50);
+  const [draggingSplit, setDraggingSplit] = useState(false);
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!draggingSplit) return;
+    const handleMove = (e: PointerEvent) => {
+      const rect = viewportRef.current?.getBoundingClientRect();
+      if (!rect || rect.width <= 0) return;
+      const pct = ((e.clientX - rect.left) / rect.width) * 100;
+      setSplitRatio(Math.max(20, Math.min(80, pct)));
+    };
+    const handleUp = () => setDraggingSplit(false);
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+    return () => {
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+  }, [draggingSplit]);
 
   const projectSessions = activeProject
     ? allSessions.filter((s) => s.projectId === activeProject.id)
     : [];
 
-  const activeSessionId = activeProject
+  const leftSessionId = activeProject
     ? activeSessionIdByProject[activeProject.id] ?? projectSessions[0]?.sessionId ?? null
     : null;
+  const rawRightSessionId = activeProject
+    ? splitSessionIdByProject[activeProject.id] ?? null
+    : null;
+  const rightSessionExists =
+    rawRightSessionId &&
+    rawRightSessionId !== leftSessionId &&
+    projectSessions.some((s) => s.sessionId === rawRightSessionId);
+  const rightSessionId = rightSessionExists ? rawRightSessionId : null;
+  const isSplitActive = Boolean(leftSessionId && rightSessionId);
+  const focusedPane: 'left' | 'right' =
+    isSplitActive && activeProject ? focusedPaneByProject[activeProject.id] ?? 'left' : 'left';
+  const focusedSessionId = isSplitActive && focusedPane === 'right' ? rightSessionId : leftSessionId;
 
   const commitRename = () => {
     if (editingSessionId && editingTitle.trim()) {
@@ -73,14 +114,21 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
         <div className="tabbar">
           <div className="tabs-strip" role="tablist">
             {projectSessions.map((session) => {
-              const isActive = session.sessionId === activeSessionId;
+              const isLeft = session.sessionId === leftSessionId;
+              const isRight = isSplitActive && session.sessionId === rightSessionId;
+              const isActive = isLeft || isRight;
+              const isFocusedTab =
+                isSplitActive &&
+                ((focusedPane === 'left' && isLeft) || (focusedPane === 'right' && isRight));
               const isEditing = editingSessionId === session.sessionId;
               return (
                 <div
                   key={session.sessionId}
                   role="tab"
                   aria-selected={isActive}
-                  className={`shell-tab ${isActive ? 'active' : ''}`}
+                  className={`shell-tab ${isLeft ? 'active' : isRight ? 'split-active' : ''} ${
+                    isFocusedTab ? 'is-focused-pane' : ''
+                  }`}
                   onClick={() => onSelectSession(activeProject.id, session.sessionId)}
                   onDoubleClick={() => {
                     setEditingSessionId(session.sessionId);
@@ -88,6 +136,9 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
                   }}
                 >
                   <span className={`dot-xs ${session.status === 'running' ? 'live' : ''}`} />
+                  {isSplitActive && (isLeft || isRight) && (
+                    <span className="pane-badge">{isLeft ? 'L' : 'R'}</span>
+                  )}
                   {isEditing ? (
                     <input
                       className="tab-rename-input"
@@ -146,8 +197,16 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
               ))}
             </select>
 
-            {activeSessionId && (
+            {focusedSessionId && (
               <div className="tool-group">
+                <button
+                  className={`subtle-icon-btn ${isSplitActive ? 'is-active' : ''}`}
+                  onClick={() => onToggleSplit(activeProject.id)}
+                  title="Toggle split pane (Ctrl+\)"
+                  aria-label="Toggle split pane"
+                >
+                  <Columns2 size={13} />
+                </button>
                 <button
                   className={`subtle-icon-btn ${searchOpen ? 'is-active' : ''}`}
                   onClick={() => setSearchOpen((v) => !v)}
@@ -157,21 +216,21 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
                 </button>
                 <button
                   className="subtle-icon-btn"
-                  onClick={() => onInterruptSession(activeSessionId)}
+                  onClick={() => onInterruptSession(focusedSessionId)}
                   title="Stop running command (Ctrl+C)"
                 >
                   <Square size={11} />
                 </button>
                 <button
                   className="subtle-icon-btn"
-                  onClick={() => onClearSession(activeSessionId)}
+                  onClick={() => onClearSession(focusedSessionId)}
                   title="Clear output"
                 >
                   <Eraser size={13} />
                 </button>
                 <button
                   className="subtle-icon-btn"
-                  onClick={() => onRestartSession(activeSessionId)}
+                  onClick={() => onRestartSession(focusedSessionId)}
                   title="Restart PowerShell process"
                 >
                   <RotateCw size={12} />
@@ -182,8 +241,12 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
         </div>
       )}
 
-      <div className="terminal-viewport-stack">
-        {searchOpen && activeSessionId && (
+      <div
+        ref={viewportRef}
+        className="terminal-viewport-stack"
+        style={{ '--split-ratio': `${splitRatio}%` } as React.CSSProperties}
+      >
+        {searchOpen && focusedSessionId && (
           <div className="floating-search">
             <Search size={12} className="filter-icon" />
             <input
@@ -193,25 +256,25 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value);
-                onSearchSession(activeSessionId, e.target.value, 'next');
+                onSearchSession(focusedSessionId, e.target.value, 'next');
               }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') {
-                  onSearchSession(activeSessionId, searchQuery, e.shiftKey ? 'prev' : 'next');
+                  onSearchSession(focusedSessionId, searchQuery, e.shiftKey ? 'prev' : 'next');
                 }
                 if (e.key === 'Escape') setSearchOpen(false);
               }}
             />
             <button
               className="subtle-icon-btn xs"
-              onClick={() => onSearchSession(activeSessionId, searchQuery, 'prev')}
+              onClick={() => onSearchSession(focusedSessionId, searchQuery, 'prev')}
               title="Previous"
             >
               <ChevronUp size={13} />
             </button>
             <button
               className="subtle-icon-btn xs"
-              onClick={() => onSearchSession(activeSessionId, searchQuery, 'next')}
+              onClick={() => onSearchSession(focusedSessionId, searchQuery, 'next')}
               title="Next"
             >
               <ChevronDown size={13} />
@@ -226,20 +289,56 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
           </div>
         )}
 
-        {allSessions.map((session) => (
-          <TerminalPane
-            key={session.sessionId}
-            sessionId={session.sessionId}
-            engine={session.engine}
-            visible={
-              Boolean(activeProject) &&
-              session.projectId === activeProject?.id &&
-              session.sessionId === activeSessionId
-            }
-            onRegisterHandle={onRegisterHandle}
-            onOutputActivity={onOutputActivity}
+        {isSplitActive && (
+          <div
+            className={`split-divider ${draggingSplit ? 'is-dragging' : ''}`}
+            onPointerDown={(e) => {
+              e.preventDefault();
+              setDraggingSplit(true);
+            }}
+            title="Drag to resize split panes"
           />
-        ))}
+        )}
+
+        {allSessions.map((session) => {
+          let slot: PaneSlot = 'hidden';
+          let paneFocused = false;
+          let targetPane: 'left' | 'right' = 'left';
+
+          if (activeProject && session.projectId === activeProject.id) {
+            if (isSplitActive) {
+              if (session.sessionId === leftSessionId) {
+                slot = 'left';
+                targetPane = 'left';
+                paneFocused = focusedPane === 'left';
+              } else if (session.sessionId === rightSessionId) {
+                slot = 'right';
+                targetPane = 'right';
+                paneFocused = focusedPane === 'right';
+              }
+            } else if (session.sessionId === leftSessionId) {
+              slot = 'full';
+              paneFocused = true;
+            }
+          }
+
+          return (
+            <TerminalPane
+              key={session.sessionId}
+              sessionId={session.sessionId}
+              engine={session.engine}
+              slot={slot}
+              focused={paneFocused}
+              onFocus={() => {
+                if (activeProject && isSplitActive) {
+                  onFocusPane(activeProject.id, targetPane);
+                }
+              }}
+              onRegisterHandle={onRegisterHandle}
+              onOutputActivity={onOutputActivity}
+            />
+          );
+        })}
       </div>
     </main>
   );

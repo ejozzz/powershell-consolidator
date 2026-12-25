@@ -1,12 +1,62 @@
 import { app } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
-import type { PersistedState, ProjectMeta } from '../src/types';
+import type { PersistedState, ProjectMeta, SavedTab, ShellType, WindowBounds } from '../src/types';
 
 const STORE_FILENAME = 'consolidator-workspace.json';
 
 function getStorePath(): string {
   return path.join(app.getPath('userData'), STORE_FILENAME);
+}
+
+function sanitizeBounds(raw: unknown): WindowBounds | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const obj = raw as Record<string, unknown>;
+  const width = typeof obj.width === 'number' && Number.isFinite(obj.width) ? Math.round(obj.width) : 1380;
+  const height = typeof obj.height === 'number' && Number.isFinite(obj.height) ? Math.round(obj.height) : 860;
+  const bounds: WindowBounds = {
+    width: Math.max(940, width),
+    height: Math.max(580, height),
+    isMaximized: Boolean(obj.isMaximized),
+  };
+  if (typeof obj.x === 'number' && Number.isFinite(obj.x)) bounds.x = Math.round(obj.x);
+  if (typeof obj.y === 'number' && Number.isFinite(obj.y)) bounds.y = Math.round(obj.y);
+  return bounds;
+}
+
+function sanitizeSavedTabs(raw: unknown): Record<string, SavedTab[]> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, SavedTab[]> = {};
+  for (const [projId, tabs] of Object.entries(raw as Record<string, unknown>)) {
+    if (!Array.isArray(tabs)) continue;
+    const cleaned: SavedTab[] = tabs
+      .filter((t): t is Record<string, unknown> => Boolean(t && typeof t === 'object'))
+      .map((t) => ({
+        title: typeof t.title === 'string' && t.title.trim() ? t.title.trim() : 'pwsh',
+        shellType: (t.shellType === 'pwsh' ? 'pwsh' : 'powershell') as ShellType,
+      }));
+    if (cleaned.length > 0) out[projId] = cleaned;
+  }
+  return out;
+}
+
+function sanitizeIndexMap(raw: unknown): Record<string, number> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, number> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isInteger(v) && v >= 0) out[k] = v;
+  }
+  return out;
+}
+
+function sanitizeNullableIndexMap(raw: unknown): Record<string, number | null> | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const out: Record<string, number | null> = {};
+  for (const [k, v] of Object.entries(raw as Record<string, unknown>)) {
+    if (v === null) out[k] = null;
+    else if (typeof v === 'number' && Number.isInteger(v) && v >= 0) out[k] = v;
+  }
+  return out;
 }
 
 export function loadPersistedState(): PersistedState {
@@ -25,6 +75,12 @@ export function loadPersistedState(): PersistedState {
       projects: Array.isArray(parsed.projects) ? parsed.projects : [],
       activeProjectId: typeof parsed.activeProjectId === 'string' ? parsed.activeProjectId : null,
       defaultShell: parsed.defaultShell === 'pwsh' ? 'pwsh' : 'powershell',
+      windowBounds: sanitizeBounds(parsed.windowBounds),
+      sidebarOpen: typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : undefined,
+      drawerOpen: typeof parsed.drawerOpen === 'boolean' ? parsed.drawerOpen : undefined,
+      savedTabsByProject: sanitizeSavedTabs(parsed.savedTabsByProject),
+      activeTabIndexByProject: sanitizeIndexMap(parsed.activeTabIndexByProject),
+      splitTabIndexByProject: sanitizeNullableIndexMap(parsed.splitTabIndexByProject),
     };
   } catch {
     return {
@@ -41,7 +97,27 @@ export function savePersistedState(state: PersistedState): void {
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true });
   }
-  fs.writeFileSync(storePath, JSON.stringify(state, null, 2), 'utf-8');
+  const existing = loadPersistedState();
+  const merged: PersistedState = {
+    ...state,
+    // Main process owns windowBounds to avoid race conditions with renderer saves
+    windowBounds: state.windowBounds ?? existing.windowBounds,
+  };
+  fs.writeFileSync(storePath, JSON.stringify(merged, null, 2), 'utf-8');
+}
+
+export function saveWindowBounds(bounds: WindowBounds): void {
+  const storePath = getStorePath();
+  const dir = path.dirname(storePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const existing = loadPersistedState();
+  const merged: PersistedState = {
+    ...existing,
+    windowBounds: sanitizeBounds(bounds),
+  };
+  fs.writeFileSync(storePath, JSON.stringify(merged, null, 2), 'utf-8');
 }
 
 function detectGitBranch(folderPath: string): string | null {

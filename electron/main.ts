@@ -1,19 +1,53 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, shell } from 'electron';
+import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell } from 'electron';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   inspectProjectFolder,
   loadPersistedState,
   savePersistedState,
+  saveWindowBounds,
 } from './projectStore';
 import { detectAvailableShells, ShellManager } from './shellManager';
-import type { PersistedState, ShellType } from '../src/types';
+import type { PersistedState, ShellType, WindowBounds } from '../src/types';
 
 const APP_NAME = 'PowerShell Consolidator';
 const APP_USER_MODEL_ID = 'com.powershell-consolidator.app';
 
 let mainWindow: BrowserWindow | null = null;
 let shellManager: ShellManager | null = null;
+let boundsSaveTimer: NodeJS.Timeout | null = null;
+
+function isVisibleOnAnyDisplay(bounds: WindowBounds): boolean {
+  if (typeof bounds.x !== 'number' || typeof bounds.y !== 'number') return false;
+  const displays = screen.getAllDisplays();
+  return displays.some((d) => {
+    const wa = d.workArea;
+    const overlapX = Math.min(bounds.x! + bounds.width, wa.x + wa.width) - Math.max(bounds.x!, wa.x);
+    const overlapY = Math.min(bounds.y! + bounds.height, wa.y + wa.height) - Math.max(bounds.y!, wa.y);
+    return overlapX >= 120 && overlapY >= 60;
+  });
+}
+
+function captureAndSaveBounds(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const isMaximized = mainWindow.isMaximized();
+  const rect = isMaximized ? mainWindow.getNormalBounds() : mainWindow.getBounds();
+  saveWindowBounds({
+    x: rect.x,
+    y: rect.y,
+    width: Math.max(940, rect.width),
+    height: Math.max(580, rect.height),
+    isMaximized,
+  });
+}
+
+function scheduleSaveBounds(): void {
+  if (boundsSaveTimer) clearTimeout(boundsSaveTimer);
+  boundsSaveTimer = setTimeout(() => {
+    boundsSaveTimer = null;
+    captureAndSaveBounds();
+  }, 250);
+}
 
 app.setName(APP_NAME);
 if (process.platform === 'win32') {
@@ -49,10 +83,14 @@ function createMainWindow(): void {
     app.dock?.setIcon(appIcon);
   }
 
+  const savedBounds = loadPersistedState().windowBounds;
+  const hasVisiblePos = savedBounds ? isVisibleOnAnyDisplay(savedBounds) : false;
+
   mainWindow = new BrowserWindow({
     title: APP_NAME,
-    width: 1380,
-    height: 860,
+    width: savedBounds?.width ?? 1380,
+    height: savedBounds?.height ?? 860,
+    ...(hasVisiblePos && savedBounds ? { x: savedBounds.x, y: savedBounds.y } : {}),
     minWidth: 940,
     minHeight: 580,
     frame: false,
@@ -72,15 +110,31 @@ function createMainWindow(): void {
   }
 
   mainWindow.once('ready-to-show', () => {
+    if (savedBounds?.isMaximized) {
+      mainWindow?.maximize();
+    }
     mainWindow?.show();
   });
 
+  mainWindow.on('resize', scheduleSaveBounds);
+  mainWindow.on('move', scheduleSaveBounds);
+
   mainWindow.on('maximize', () => {
+    scheduleSaveBounds();
     mainWindow?.webContents.send('window:maximized-change', true);
   });
 
   mainWindow.on('unmaximize', () => {
+    scheduleSaveBounds();
     mainWindow?.webContents.send('window:maximized-change', false);
+  });
+
+  mainWindow.on('close', () => {
+    if (boundsSaveTimer) {
+      clearTimeout(boundsSaveTimer);
+      boundsSaveTimer = null;
+    }
+    captureAndSaveBounds();
   });
 
   mainWindow.on('closed', () => {

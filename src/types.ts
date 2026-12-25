@@ -43,10 +43,29 @@ export interface ShellSessionInfo {
   cwd: string;
 }
 
+export interface WindowBounds {
+  x?: number;
+  y?: number;
+  width: number;
+  height: number;
+  isMaximized: boolean;
+}
+
+export interface SavedTab {
+  title: string;
+  shellType: ShellType;
+}
+
 export interface PersistedState {
   projects: ProjectEntry[];
   activeProjectId: string | null;
   defaultShell: ShellType;
+  windowBounds?: WindowBounds;
+  sidebarOpen?: boolean;
+  drawerOpen?: boolean;
+  savedTabsByProject?: Record<string, SavedTab[]>;
+  activeTabIndexByProject?: Record<string, number>;
+  splitTabIndexByProject?: Record<string, number | null>;
 }
 
 export interface ConsolidatorAPI {

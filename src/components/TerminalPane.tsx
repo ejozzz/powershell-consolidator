@@ -12,10 +12,14 @@ export interface TerminalPaneHandle {
   echoAndRun: (command: string) => void;
 }
 
+export type PaneSlot = 'hidden' | 'full' | 'left' | 'right';
+
 interface TerminalPaneProps {
   sessionId: string;
   engine: ShellEngine;
-  visible: boolean;
+  slot: PaneSlot;
+  focused?: boolean;
+  onFocus?: () => void;
   onRegisterHandle: (sessionId: string, handle: TerminalPaneHandle | null) => void;
   onOutputActivity: (sessionId: string) => void;
 }
@@ -23,7 +27,9 @@ interface TerminalPaneProps {
 export const TerminalPane: React.FC<TerminalPaneProps> = ({
   sessionId,
   engine,
-  visible,
+  slot,
+  focused = false,
+  onFocus,
   onRegisterHandle,
   onOutputActivity,
 }) => {
@@ -32,14 +38,14 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const fitRef = useRef<FitAddon | null>(null);
   const searchRef = useRef<SearchAddon | null>(null);
   const engineRef = useRef<ShellEngine>(engine);
-  const visibleRef = useRef<boolean>(visible);
+  const visibleRef = useRef<boolean>(slot !== 'hidden');
 
   const inputBufferRef = useRef<string>('');
   const historyRef = useRef<string[]>([]);
   const historyIndexRef = useRef<number>(-1);
 
   engineRef.current = engine;
-  visibleRef.current = visible;
+  visibleRef.current = slot !== 'hidden';
 
   useEffect(() => {
     const container = containerRef.current;
@@ -286,7 +292,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   }, [sessionId]);
 
   useEffect(() => {
-    if (visible && fitRef.current && termRef.current) {
+    if (slot !== 'hidden' && fitRef.current && termRef.current) {
       requestAnimationFrame(() => {
         try {
           fitRef.current?.fit();
@@ -296,17 +302,32 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
               termRef.current.cols,
               termRef.current.rows
             );
-            termRef.current.focus();
+            if (focused) {
+              termRef.current.focus();
+            }
           }
         } catch {
           // ignore
         }
       });
     }
-  }, [visible, sessionId]);
+  }, [slot, focused, sessionId]);
+
+  const isSplit = slot === 'left' || slot === 'right';
+  const slotClass =
+    slot === 'hidden'
+      ? ''
+      : isSplit
+      ? `visible is-split slot-${slot} ${focused ? 'is-focused' : ''}`
+      : 'visible';
 
   return (
-    <div className={`terminal-pane-host ${visible ? 'visible' : ''}`}>
+    <div
+      className={`terminal-pane-host ${slotClass}`}
+      onMouseDown={() => {
+        if (slot !== 'hidden') onFocus?.();
+      }}
+    >
       <div ref={containerRef} className="terminal-pane-inner" />
     </div>
   );

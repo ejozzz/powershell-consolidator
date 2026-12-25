@@ -1,5 +1,6 @@
 import { spawn, spawnSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import fs from 'node:fs';
+import path from 'node:path';
 import type { DetectedShell, ShellEngine, ShellSessionInfo, ShellType } from '../src/types';
 
 interface PtyProcess {
@@ -33,17 +34,28 @@ interface ManagedSession {
 }
 
 function tryLoadNodePty(): NodePtyModule | null {
-  try {
-    // Dynamic require so missing native addon never breaks startup
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const mod = require('node-pty') as NodePtyModule;
-    if (mod && typeof mod.spawn === 'function') {
-      return mod;
-    }
-    return null;
-  } catch {
-    return null;
+  const candidates: string[] = [];
+  if (__dirname.includes('app.asar') && process.resourcesPath) {
+    // Load directly from app.asar.unpacked so node-pty's worker & ConPTY DLL paths resolve outside asar
+    candidates.push(
+      path.join(process.resourcesPath, 'app.asar.unpacked', 'node_modules', 'node-pty')
+    );
   }
+  candidates.push('node-pty');
+
+  for (const modPath of candidates) {
+    try {
+      // Dynamic require so missing native addon never breaks startup
+      // eslint-disable-next-line @typescript-eslint/no-require-imports
+      const mod = require(modPath) as NodePtyModule;
+      if (mod && typeof mod.spawn === 'function') {
+        return mod;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
 }
 
 function commandExistsOnPath(exe: string): string | null {
@@ -133,47 +145,51 @@ export class ShellManager {
     const rows = params.rows ?? 30;
 
     if (this.nodePty) {
-      const ptyProc = this.nodePty.spawn(executable, ['-NoLogo'], {
-        name: 'xterm-256color',
-        cols,
-        rows,
-        cwd: validCwd,
-        env: {
-          ...(process.env as Record<string, string>),
-          TERM: 'xterm-256color',
-          COLORTERM: 'truecolor',
-        },
-      });
+      try {
+        const ptyProc = this.nodePty.spawn(executable, ['-NoLogo'], {
+          name: 'xterm-256color',
+          cols,
+          rows,
+          cwd: validCwd,
+          env: {
+            ...(process.env as Record<string, string>),
+            TERM: 'xterm-256color',
+            COLORTERM: 'truecolor',
+          },
+        });
 
-      const info: ShellSessionInfo = {
-        sessionId: params.sessionId,
-        projectId: params.projectId,
-        title: params.shellType === 'pwsh' ? 'PowerShell 7' : 'PowerShell',
-        shellType: params.shellType,
-        engine: 'pty',
-        pid: ptyProc.pid ?? null,
-        status: 'running',
-        cwd: validCwd,
-      };
+        const info: ShellSessionInfo = {
+          sessionId: params.sessionId,
+          projectId: params.projectId,
+          title: params.shellType === 'pwsh' ? 'PowerShell 7' : 'PowerShell',
+          shellType: params.shellType,
+          engine: 'pty',
+          pid: ptyProc.pid ?? null,
+          status: 'running',
+          cwd: validCwd,
+        };
 
-      const managed: ManagedSession = { info, engine: 'pty', pty: ptyProc };
-      this.sessions.set(params.sessionId, managed);
+        const managed: ManagedSession = { info, engine: 'pty', pty: ptyProc };
+        this.sessions.set(params.sessionId, managed);
 
-      ptyProc.onData((data) => {
-        this.onDataCallback(params.sessionId, data);
-      });
+        ptyProc.onData((data) => {
+          this.onDataCallback(params.sessionId, data);
+        });
 
-      ptyProc.onExit(({ exitCode, signal }) => {
-        managed.info.status = 'exited';
-        this.sessions.delete(params.sessionId);
-        this.onExitCallback(
-          params.sessionId,
-          exitCode ?? null,
-          signal !== undefined ? String(signal) : null
-        );
-      });
+        ptyProc.onExit(({ exitCode, signal }) => {
+          managed.info.status = 'exited';
+          this.sessions.delete(params.sessionId);
+          this.onExitCallback(
+            params.sessionId,
+            exitCode ?? null,
+            signal !== undefined ? String(signal) : null
+          );
+        });
 
-      return info;
+        return info;
+      } catch {
+        // Fall through to zero-dependency PowerShell pipe engine
+      }
     }
 
     // Zero-dependency PowerShell pipe engine (works out of the box without node-gyp)
