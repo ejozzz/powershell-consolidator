@@ -10,25 +10,27 @@ import {
   Search,
   Terminal,
 } from 'lucide-react';
-import type { ProjectEntry, ProjectMeta } from '../types';
+import type { ProjectEntry, ProjectMeta, ShellSessionInfo } from '../types';
 
 export interface PaletteItem {
   id: string;
-  group: 'Projects' | 'Commands' | 'Actions';
+  group: 'Projects' | 'Tabs' | 'Commands' | 'Actions';
   label: string;
   detail?: string;
   shortcut?: string;
-  icon: 'project' | 'script' | 'action' | 'shell' | 'add' | 'restart' | 'broadcast' | 'split';
+  icon: 'project' | 'tab' | 'script' | 'action' | 'shell' | 'add' | 'restart' | 'broadcast' | 'split';
   run: () => void;
 }
 
 interface CommandPaletteProps {
   open: boolean;
   projects: ProjectEntry[];
+  allSessions: ShellSessionInfo[];
   activeProject: ProjectEntry | null;
   activeMeta: ProjectMeta | undefined;
   onClose: () => void;
   onSelectProject: (projectId: string) => void;
+  onJumpToSession: (projectId: string, sessionId: string) => void;
   onAddProjects: () => void;
   onNewShell: () => void;
   onRunCommand: (cmd: string) => void;
@@ -37,15 +39,20 @@ interface CommandPaletteProps {
   onToggleSplit: () => void;
   onOpenBroadcast: () => void;
   onRestartActive: () => void;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onZoomReset: () => void;
 }
 
 export const CommandPalette: React.FC<CommandPaletteProps> = ({
   open,
   projects,
+  allSessions,
   activeProject,
   activeMeta,
   onClose,
   onSelectProject,
+  onJumpToSession,
   onAddProjects,
   onNewShell,
   onRunCommand,
@@ -54,6 +61,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   onToggleSplit,
   onOpenBroadcast,
   onRestartActive,
+  onZoomIn,
+  onZoomOut,
+  onZoomReset,
 }) => {
   const [query, setQuery] = useState('');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -78,6 +88,18 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         detail: p.path,
         icon: 'project',
         run: () => onSelectProject(p.id),
+      });
+    }
+
+    const projectNameMap = new Map(projects.map((p) => [p.id, p.name]));
+    for (const sess of allSessions) {
+      list.push({
+        id: `tab_${sess.sessionId}`,
+        group: 'Tabs',
+        label: sess.title,
+        detail: projectNameMap.get(sess.projectId) ?? '',
+        icon: 'tab',
+        run: () => onJumpToSession(sess.projectId, sess.sessionId),
       });
     }
 
@@ -162,6 +184,30 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         shortcut: 'Ctrl+J',
         icon: 'action',
         run: onToggleDrawer,
+      },
+      {
+        id: 'act_zoom_in',
+        group: 'Actions',
+        label: 'Zoom In Terminal Font',
+        shortcut: 'Ctrl++',
+        icon: 'action',
+        run: onZoomIn,
+      },
+      {
+        id: 'act_zoom_out',
+        group: 'Actions',
+        label: 'Zoom Out Terminal Font',
+        shortcut: 'Ctrl+-',
+        icon: 'action',
+        run: onZoomOut,
+      },
+      {
+        id: 'act_zoom_reset',
+        group: 'Actions',
+        label: 'Reset Terminal Font Size',
+        shortcut: 'Ctrl+0',
+        icon: 'action',
+        run: onZoomReset,
       }
     );
 
@@ -175,10 +221,12 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     );
   }, [
     projects,
+    allSessions,
     activeProject,
     activeMeta,
     query,
     onSelectProject,
+    onJumpToSession,
     onAddProjects,
     onNewShell,
     onRunCommand,
@@ -187,6 +235,9 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
     onToggleSplit,
     onOpenBroadcast,
     onRestartActive,
+    onZoomIn,
+    onZoomOut,
+    onZoomReset,
   ]);
 
   useEffect(() => {

@@ -20,6 +20,10 @@ interface TerminalWorkspaceProps {
   splitSessionIdByProject: Record<string, string | null>;
   focusedPaneByProject: Record<string, 'left' | 'right'>;
   detectedShells: DetectedShell[];
+  fontSize: number;
+  onZoomIn: () => void;
+  onZoomOut: () => void;
+  onZoomReset: () => void;
   onSelectSession: (projectId: string, sessionId: string) => void;
   onFocusPane: (projectId: string, pane: 'left' | 'right') => void;
   onToggleSplit: (projectId: string) => void;
@@ -42,6 +46,10 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
   splitSessionIdByProject,
   focusedPaneByProject,
   detectedShells,
+  fontSize,
+  onZoomIn,
+  onZoomOut,
+  onZoomReset,
   onSelectSession,
   onFocusPane,
   onToggleSplit,
@@ -327,6 +335,7 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
               key={session.sessionId}
               sessionId={session.sessionId}
               engine={session.engine}
+              fontSize={fontSize}
               slot={slot}
               focused={paneFocused}
               onFocus={() => {
@@ -334,6 +343,10 @@ export const TerminalWorkspace: React.FC<TerminalWorkspaceProps> = ({
                   onFocusPane(activeProject.id, targetPane);
                 }
               }}
+              onRequestFind={() => setSearchOpen(true)}
+              onZoomIn={onZoomIn}
+              onZoomOut={onZoomOut}
+              onZoomReset={onZoomReset}
               onRegisterHandle={onRegisterHandle}
               onOutputActivity={onOutputActivity}
             />

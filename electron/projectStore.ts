@@ -78,6 +78,11 @@ export function loadPersistedState(): PersistedState {
       windowBounds: sanitizeBounds(parsed.windowBounds),
       sidebarOpen: typeof parsed.sidebarOpen === 'boolean' ? parsed.sidebarOpen : undefined,
       drawerOpen: typeof parsed.drawerOpen === 'boolean' ? parsed.drawerOpen : undefined,
+      terminalFontSize:
+        typeof parsed.terminalFontSize === 'number' && Number.isFinite(parsed.terminalFontSize)
+          ? Math.max(10, Math.min(24, Math.round(parsed.terminalFontSize)))
+          : undefined,
+      closeToTray: typeof parsed.closeToTray === 'boolean' ? parsed.closeToTray : undefined,
       savedTabsByProject: sanitizeSavedTabs(parsed.savedTabsByProject),
       activeTabIndexByProject: sanitizeIndexMap(parsed.activeTabIndexByProject),
       splitTabIndexByProject: sanitizeNullableIndexMap(parsed.splitTabIndexByProject),
@@ -100,8 +105,23 @@ export function savePersistedState(state: PersistedState): void {
   const existing = loadPersistedState();
   const merged: PersistedState = {
     ...state,
-    // Main process owns windowBounds to avoid race conditions with renderer saves
+    // Main process owns windowBounds and closeToTray to avoid race conditions
     windowBounds: state.windowBounds ?? existing.windowBounds,
+    closeToTray: state.closeToTray ?? existing.closeToTray,
+  };
+  fs.writeFileSync(storePath, JSON.stringify(merged, null, 2), 'utf-8');
+}
+
+export function saveCloseToTray(enabled: boolean): void {
+  const storePath = getStorePath();
+  const dir = path.dirname(storePath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true });
+  }
+  const existing = loadPersistedState();
+  const merged: PersistedState = {
+    ...existing,
+    closeToTray: Boolean(enabled),
   };
   fs.writeFileSync(storePath, JSON.stringify(merged, null, 2), 'utf-8');
 }
@@ -177,12 +197,18 @@ export function inspectProjectFolder(folderPath: string): ProjectMeta {
 
   let hasDotnet = false;
   let hasPython = false;
+  let venvDir: string | null = null;
   try {
     const entries = fs.readdirSync(folderPath);
     hasDotnet = entries.some((f) => f.endsWith('.sln') || f.endsWith('.csproj'));
     hasPython = entries.some(
       (f) => f === 'pyproject.toml' || f === 'requirements.txt' || f.endsWith('.py')
     );
+    if (fs.existsSync(path.join(folderPath, '.venv', 'Scripts', 'Activate.ps1'))) {
+      venvDir = '.venv';
+    } else if (fs.existsSync(path.join(folderPath, 'venv', 'Scripts', 'Activate.ps1'))) {
+      venvDir = 'venv';
+    }
   } catch {
     // ignore permission errors
   }
@@ -193,5 +219,7 @@ export function inspectProjectFolder(folderPath: string): ProjectMeta {
     npmScripts,
     hasDotnet,
     hasPython,
+    hasVenv: Boolean(venvDir),
+    venvDir,
   };
 }

@@ -1,9 +1,21 @@
-import { app, BrowserWindow, dialog, ipcMain, Menu, nativeImage, screen, shell } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  dialog,
+  ipcMain,
+  Menu,
+  nativeImage,
+  screen,
+  shell,
+  Tray,
+} from 'electron';
+import { spawn, spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
   inspectProjectFolder,
   loadPersistedState,
+  saveCloseToTray,
   savePersistedState,
   saveWindowBounds,
 } from './projectStore';
@@ -15,7 +27,15 @@ const APP_USER_MODEL_ID = 'com.powershell-consolidator.app';
 
 let mainWindow: BrowserWindow | null = null;
 let shellManager: ShellManager | null = null;
+let tray: Tray | null = null;
 let boundsSaveTimer: NodeJS.Timeout | null = null;
+let isQuitting = false;
+let closeToTrayEnabled = false;
+
+const gotLock = app.requestSingleInstanceLock();
+if (!gotLock) {
+  app.quit();
+}
 
 function isVisibleOnAnyDisplay(bounds: WindowBounds): boolean {
   if (typeof bounds.x !== 'number' || typeof bounds.y !== 'number') return false;
@@ -70,6 +90,96 @@ function resolveAppIconPath(): string | undefined {
         ];
 
   return candidates.find((p) => p && fs.existsSync(p));
+}
+
+function showMainWindow(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow();
+    return;
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function updateTrayMenu(): void {
+  if (!tray) return;
+  const menu = Menu.buildFromTemplate([
+    {
+      label: 'Show PowerShell Consolidator',
+      click: () => showMainWindow(),
+    },
+    { type: 'separator' },
+    {
+      label: 'Keep running in tray on close',
+      type: 'checkbox',
+      checked: closeToTrayEnabled,
+      click: (item) => {
+        closeToTrayEnabled = item.checked;
+        saveCloseToTray(closeToTrayEnabled);
+        mainWindow?.webContents.send('app:close-to-tray-change', closeToTrayEnabled);
+        updateTrayMenu();
+      },
+    },
+    { type: 'separator' },
+    {
+      label: 'Quit',
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+}
+
+function createTray(): void {
+  if (tray) return;
+  const iconPath = resolveAppIconPath();
+  let trayIcon = iconPath ? nativeImage.createFromPath(iconPath) : nativeImage.createEmpty();
+  if (!trayIcon.isEmpty() && process.platform === 'win32') {
+    trayIcon = trayIcon.resize({ width: 16, height: 16 });
+  }
+  tray = new Tray(trayIcon);
+  tray.setToolTip(APP_NAME);
+  tray.on('click', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      createMainWindow();
+      return;
+    }
+    if (mainWindow.isVisible() && !mainWindow.isMinimized()) {
+      mainWindow.hide();
+    } else {
+      showMainWindow();
+    }
+  });
+  tray.on('double-click', () => showMainWindow());
+  updateTrayMenu();
+}
+
+function findVsCodeExecutable(): string | null {
+  try {
+    const res = spawnSync('where', ['code.cmd'], { encoding: 'utf-8', windowsHide: true });
+    if (res.status === 0 && res.stdout) {
+      const codeCmd = res.stdout
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .find((line) => line && fs.existsSync(line));
+      if (codeCmd) {
+        // Resolve <install>/bin/code.cmd -> <install>/Code.exe so we can spawn without shell: true
+        const codeExe = path.resolve(path.dirname(codeCmd), '..', 'Code.exe');
+        if (fs.existsSync(codeExe)) return codeExe;
+      }
+    }
+    const localAppData = process.env.LOCALAPPDATA ?? '';
+    const candidates = [
+      path.join(localAppData, 'Programs', 'Microsoft VS Code', 'Code.exe'),
+      path.join(process.env.ProgramFiles ?? 'C:\\Program Files', 'Microsoft VS Code', 'Code.exe'),
+    ];
+    return candidates.find((p) => p && fs.existsSync(p)) ?? null;
+  } catch {
+    return null;
+  }
 }
 
 function createMainWindow(): void {
@@ -129,12 +239,17 @@ function createMainWindow(): void {
     mainWindow?.webContents.send('window:maximized-change', false);
   });
 
-  mainWindow.on('close', () => {
+  mainWindow.on('close', (event) => {
     if (boundsSaveTimer) {
       clearTimeout(boundsSaveTimer);
       boundsSaveTimer = null;
     }
     captureAndSaveBounds();
+
+    if (!isQuitting && closeToTrayEnabled) {
+      event.preventDefault();
+      mainWindow?.hide();
+    }
   });
 
   mainWindow.on('closed', () => {
@@ -202,8 +317,38 @@ function registerIpcHandlers(): void {
     return inspectProjectFolder(folderPath);
   });
 
+  ipcMain.handle('app:getCloseToTray', () => closeToTrayEnabled);
+
+  ipcMain.handle('app:setCloseToTray', (_event, enabled: boolean) => {
+    closeToTrayEnabled = Boolean(enabled);
+    saveCloseToTray(closeToTrayEnabled);
+    updateTrayMenu();
+    mainWindow?.webContents.send('app:close-to-tray-change', closeToTrayEnabled);
+  });
+
   ipcMain.handle('projects:openInExplorer', async (_event, folderPath: string) => {
     await shell.openPath(folderPath);
+  });
+
+  ipcMain.handle('projects:openInEditor', async (_event, folderPath: string) => {
+    if (!fs.existsSync(folderPath)) {
+      return { ok: false, error: 'Folder does not exist.' };
+    }
+    const codeExe = findVsCodeExecutable();
+    if (!codeExe) {
+      return { ok: false, error: 'VS Code (Code.exe) was not found.' };
+    }
+    try {
+      const child = spawn(codeExe, [folderPath], {
+        detached: true,
+        stdio: 'ignore',
+        windowsHide: false,
+      });
+      child.unref();
+      return { ok: true };
+    } catch (err) {
+      return { ok: false, error: err instanceof Error ? err.message : 'Failed to launch VS Code.' };
+    }
   });
 
   ipcMain.handle('shell:detect', () => {
@@ -249,22 +394,33 @@ function registerIpcHandlers(): void {
   });
 }
 
+app.on('second-instance', () => {
+  showMainWindow();
+});
+
 app.whenReady().then(() => {
+  if (!gotLock) return;
+  closeToTrayEnabled = Boolean(loadPersistedState().closeToTray);
   registerIpcHandlers();
   createMainWindow();
+  createTray();
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createMainWindow();
+    } else {
+      showMainWindow();
     }
   });
 });
 
 app.on('before-quit', () => {
+  isQuitting = true;
   shellManager?.killAll();
 });
 
 app.on('window-all-closed', () => {
+  if (closeToTrayEnabled && !isQuitting) return;
   shellManager?.killAll();
   if (process.platform !== 'darwin') {
     app.quit();

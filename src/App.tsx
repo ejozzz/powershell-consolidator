@@ -50,6 +50,7 @@ export const App: React.FC = () => {
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [broadcastOpen, setBroadcastOpen] = useState(false);
+  const [fontSize, setFontSize] = useState(13);
   const [hydrated, setHydrated] = useState(false);
 
   const paneHandlesRef = useRef<Map<string, TerminalPaneHandle>>(new Map());
@@ -166,6 +167,7 @@ export const App: React.FC = () => {
       setProjects(saved.projects);
       if (typeof saved.sidebarOpen === 'boolean') setSidebarOpen(saved.sidebarOpen);
       if (typeof saved.drawerOpen === 'boolean') setDrawerOpen(saved.drawerOpen);
+      if (typeof saved.terminalFontSize === 'number') setFontSize(saved.terminalFontSize);
 
       savedTabsCacheRef.current = { ...(saved.savedTabsByProject ?? {}) };
       savedActiveIdxCacheRef.current = { ...(saved.activeTabIndexByProject ?? {}) };
@@ -241,6 +243,7 @@ export const App: React.FC = () => {
       defaultShell,
       sidebarOpen,
       drawerOpen,
+      terminalFontSize: fontSize,
       savedTabsByProject,
       activeTabIndexByProject,
       splitTabIndexByProject,
@@ -251,6 +254,7 @@ export const App: React.FC = () => {
     defaultShell,
     sidebarOpen,
     drawerOpen,
+    fontSize,
     sessions,
     activeSessionIdByProject,
     splitSessionIdByProject,
@@ -493,6 +497,54 @@ export const App: React.FC = () => {
     );
   }, []);
 
+  const handleUpdatePinnedCommand = useCallback(
+    (projectId: string, cmdId: string, cmd: Omit<PinnedCommand, 'id'>) => {
+      setProjects((prev) =>
+        prev.map((p) =>
+          p.id === projectId
+            ? {
+                ...p,
+                pinnedCommands: p.pinnedCommands.map((c) =>
+                  c.id === cmdId ? { ...c, ...cmd } : c
+                ),
+              }
+            : p
+        )
+      );
+    },
+    []
+  );
+
+  const handleMovePinnedCommand = useCallback(
+    (projectId: string, cmdId: string, direction: 'up' | 'down') => {
+      setProjects((prev) =>
+        prev.map((p) => {
+          if (p.id !== projectId) return p;
+          const idx = p.pinnedCommands.findIndex((c) => c.id === cmdId);
+          if (idx === -1) return p;
+          const nextIdx = direction === 'up' ? idx - 1 : idx + 1;
+          if (nextIdx < 0 || nextIdx >= p.pinnedCommands.length) return p;
+          const next = [...p.pinnedCommands];
+          const [moved] = next.splice(idx, 1);
+          next.splice(nextIdx, 0, moved);
+          return { ...p, pinnedCommands: next };
+        })
+      );
+    },
+    []
+  );
+
+  const handleZoomIn = useCallback(() => setFontSize((s) => Math.min(24, s + 1)), []);
+  const handleZoomOut = useCallback(() => setFontSize((s) => Math.max(10, s - 1)), []);
+  const handleZoomReset = useCallback(() => setFontSize(13), []);
+
+  const handleJumpToSession = useCallback((projectId: string, sessionId: string) => {
+    setActiveProjectId(projectId);
+    setUnreadByProject((prev) => ({ ...prev, [projectId]: false }));
+    setActiveSessionIdByProject((prev) => ({ ...prev, [projectId]: sessionId }));
+    setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: 'left' }));
+  }, []);
+
   const activeProject = useMemo(
     () => projects.find((p) => p.id === activeProjectId) ?? null,
     [projects, activeProjectId]
@@ -562,6 +614,20 @@ export const App: React.FC = () => {
     [activeProject, activeSession, createSessionForProject]
   );
 
+  const handleRunCommandInNewTab = useCallback(
+    async (command: string, title?: string) => {
+      if (!activeProject) return;
+      const created = await createSessionForProject(activeProject, activeProject.preferredShell, {
+        title: title?.slice(0, 24),
+        activate: true,
+      });
+      setTimeout(() => {
+        paneHandlesRef.current.get(created.sessionId)?.echoAndRun(command);
+      }, 350);
+    },
+    [activeProject, createSessionForProject]
+  );
+
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.ctrlKey && !e.shiftKey && e.key.toLowerCase() === 'k') {
@@ -591,11 +657,29 @@ export const App: React.FC = () => {
         if (activeProject) {
           void handleToggleSplit(activeProject.id);
         }
+      } else if (e.ctrlKey && (e.key === '=' || e.key === '+')) {
+        e.preventDefault();
+        handleZoomIn();
+      } else if (e.ctrlKey && !e.shiftKey && e.key === '-') {
+        e.preventDefault();
+        handleZoomOut();
+      } else if (e.ctrlKey && !e.shiftKey && e.key === '0') {
+        e.preventDefault();
+        handleZoomReset();
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [activeProject, projects.length, handleAddProjects, createSessionForProject, handleToggleSplit]);
+  }, [
+    activeProject,
+    projects.length,
+    handleAddProjects,
+    createSessionForProject,
+    handleToggleSplit,
+    handleZoomIn,
+    handleZoomOut,
+    handleZoomReset,
+  ]);
 
   const shellCountByProject = useMemo(() => {
     const counts: Record<string, number> = {};
@@ -681,6 +765,10 @@ export const App: React.FC = () => {
             splitSessionIdByProject={splitSessionIdByProject}
             focusedPaneByProject={focusedPaneByProject}
             detectedShells={detectedShells}
+            fontSize={fontSize}
+            onZoomIn={handleZoomIn}
+            onZoomOut={handleZoomOut}
+            onZoomReset={handleZoomReset}
             onSelectSession={handleSelectSessionInProject}
             onFocusPane={(projectId, pane) =>
               setFocusedPaneByProject((prev) => ({ ...prev, [projectId]: pane }))
@@ -711,7 +799,10 @@ export const App: React.FC = () => {
           project={activeProject}
           meta={activeProject ? projectMetaMap[activeProject.id] : undefined}
           onRunCommand={(cmd) => void handleRunCommandInActive(cmd)}
+          onRunCommandInNewTab={(cmd, title) => void handleRunCommandInNewTab(cmd, title)}
           onAddPinnedCommand={handleAddPinnedCommand}
+          onUpdatePinnedCommand={handleUpdatePinnedCommand}
+          onMovePinnedCommand={handleMovePinnedCommand}
           onRemovePinnedCommand={handleRemovePinnedCommand}
           onRefreshMeta={(proj) => void inspectProject(proj)}
         />
@@ -722,15 +813,19 @@ export const App: React.FC = () => {
         meta={activeProject ? projectMetaMap[activeProject.id] : undefined}
         activeSession={activeSession}
         totalRunningShells={sessions.length}
+        fontSize={fontSize}
+        onResetFontSize={handleZoomReset}
       />
 
       <CommandPalette
         open={paletteOpen}
         projects={projects}
+        allSessions={sessions}
         activeProject={activeProject}
         activeMeta={activeProject ? projectMetaMap[activeProject.id] : undefined}
         onClose={() => setPaletteOpen(false)}
         onSelectProject={(id) => void handleSelectProject(id)}
+        onJumpToSession={handleJumpToSession}
         onAddProjects={() => void handleAddProjects()}
         onNewShell={() => {
           if (activeProject) void createSessionForProject(activeProject);
@@ -745,6 +840,9 @@ export const App: React.FC = () => {
         onRestartActive={() => {
           if (activeSession) void handleRestartSession(activeSession.sessionId);
         }}
+        onZoomIn={handleZoomIn}
+        onZoomOut={handleZoomOut}
+        onZoomReset={handleZoomReset}
       />
 
       <BroadcastModal

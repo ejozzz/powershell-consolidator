@@ -1,5 +1,16 @@
 import React, { useState } from 'react';
-import { FolderOpen, Play, Plus, RefreshCw, X } from 'lucide-react';
+import {
+  ArrowDown,
+  ArrowUp,
+  Code2,
+  FolderOpen,
+  Pencil,
+  Play,
+  Plus,
+  RefreshCw,
+  SquarePlus,
+  X,
+} from 'lucide-react';
 import type { PinnedCommand, ProjectEntry, ProjectMeta } from '../types';
 
 interface ProjectDrawerProps {
@@ -7,7 +18,14 @@ interface ProjectDrawerProps {
   project: ProjectEntry | null;
   meta: ProjectMeta | undefined;
   onRunCommand: (command: string) => void;
+  onRunCommandInNewTab: (command: string, title?: string) => void;
   onAddPinnedCommand: (projectId: string, cmd: Omit<PinnedCommand, 'id'>) => void;
+  onUpdatePinnedCommand: (
+    projectId: string,
+    cmdId: string,
+    cmd: Omit<PinnedCommand, 'id'>
+  ) => void;
+  onMovePinnedCommand: (projectId: string, cmdId: string, direction: 'up' | 'down') => void;
   onRemovePinnedCommand: (projectId: string, cmdId: string) => void;
   onRefreshMeta: (project: ProjectEntry) => void;
 }
@@ -17,27 +35,80 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
   project,
   meta,
   onRunCommand,
+  onRunCommandInNewTab,
   onAddPinnedCommand,
+  onUpdatePinnedCommand,
+  onMovePinnedCommand,
   onRemovePinnedCommand,
   onRefreshMeta,
 }) => {
   const [showAddForm, setShowAddForm] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
   const [label, setLabel] = useState('');
   const [command, setCommand] = useState('');
+  const [editorError, setEditorError] = useState<string | null>(null);
+
+  const resetForm = () => {
+    setLabel('');
+    setCommand('');
+    setEditingId(null);
+    setShowAddForm(false);
+  };
+
+  const handleOpenAdd = () => {
+    if (showAddForm && !editingId) {
+      resetForm();
+      return;
+    }
+    setEditingId(null);
+    setLabel('');
+    setCommand('');
+    setShowAddForm(true);
+  };
+
+  const handleStartEdit = (item: PinnedCommand) => {
+    setEditingId(item.id);
+    setLabel(item.label);
+    setCommand(item.command);
+    setShowAddForm(true);
+  };
 
   const handleSavePin = (e: React.FormEvent) => {
     e.preventDefault();
     if (!project || !command.trim()) return;
-    onAddPinnedCommand(project.id, {
+    const payload = {
       label: label.trim() || command.trim(),
       command: command.trim(),
-    });
-    setLabel('');
-    setCommand('');
-    setShowAddForm(false);
+    };
+    if (editingId) {
+      onUpdatePinnedCommand(project.id, editingId, payload);
+    } else {
+      onAddPinnedCommand(project.id, payload);
+    }
+    resetForm();
+  };
+
+  const handleOpenEditor = async () => {
+    if (!project) return;
+    setEditorError(null);
+    const res = await window.consolidator.projects.openInEditor(project.path);
+    if (!res.ok) {
+      setEditorError(res.error ?? 'Could not open VS Code.');
+      setTimeout(() => setEditorError(null), 3500);
+    }
   };
 
   const npmEntries = meta ? Object.entries(meta.npmScripts) : [];
+  const pythonItems: Array<{ label: string; cmd: string }> = meta?.hasPython
+    ? [
+        ...(meta.hasVenv && meta.venvDir
+          ? [{ label: 'activate venv', cmd: `.\\${meta.venvDir}\\Scripts\\Activate.ps1` }]
+          : []),
+        { label: 'python --version', cmd: 'python --version' },
+        { label: 'pytest', cmd: 'pytest' },
+        { label: 'pip list', cmd: 'pip list' },
+      ]
+    : [];
 
   return (
     <aside className={`drawer ${open ? '' : 'collapsed'}`}>
@@ -45,6 +116,14 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
         <span className="section-heading">Runbook</span>
         {project && (
           <div className="drawer-header-actions">
+            <button
+              className="subtle-icon-btn xs"
+              onClick={() => void handleOpenEditor()}
+              title="Open in VS Code"
+              aria-label="Open in VS Code"
+            >
+              <Code2 size={12} />
+            </button>
             <button
               className="subtle-icon-btn xs"
               onClick={() => onRefreshMeta(project)}
@@ -63,6 +142,8 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
         )}
       </div>
 
+      {editorError && <div className="drawer-inline-error">{editorError}</div>}
+
       {project ? (
         <div className="drawer-scroll">
           <section className="drawer-section">
@@ -70,7 +151,7 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
               <span>Pinned</span>
               <button
                 className="subtle-icon-btn xs"
-                onClick={() => setShowAddForm((v) => !v)}
+                onClick={handleOpenAdd}
                 title="Pin a PowerShell command"
               >
                 <Plus size={12} />
@@ -94,15 +175,11 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
                   required
                 />
                 <div className="pin-form-actions">
-                  <button
-                    type="button"
-                    className="btn-ghost"
-                    onClick={() => setShowAddForm(false)}
-                  >
+                  <button type="button" className="btn-ghost" onClick={resetForm}>
                     Cancel
                   </button>
                   <button type="submit" className="btn-primary">
-                    Pin
+                    {editingId ? 'Save' : 'Pin'}
                   </button>
                 </div>
               </form>
@@ -112,7 +189,7 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
               {project.pinnedCommands.length === 0 && !showAddForm && (
                 <div className="drawer-muted-note">No pinned commands for {project.name}.</div>
               )}
-              {project.pinnedCommands.map((item) => (
+              {project.pinnedCommands.map((item, idx) => (
                 <div
                   key={item.id}
                   className="runbook-row"
@@ -123,16 +200,40 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
                     <span className="runbook-label">{item.label}</span>
                     <span className="runbook-code">{item.command}</span>
                   </div>
-                  <div className="runbook-row-actions">
-                    <span className="run-indicator">
-                      <Play size={11} />
-                    </span>
+                  <div className="runbook-row-actions" onClick={(e) => e.stopPropagation()}>
                     <button
-                      className="subtle-icon-btn xs danger"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        onRemovePinnedCommand(project.id, item.id);
-                      }}
+                      className="subtle-icon-btn xs runbook-hover-btn"
+                      onClick={() => onRunCommandInNewTab(item.command, item.label)}
+                      title="Run in new tab"
+                    >
+                      <SquarePlus size={11} />
+                    </button>
+                    <button
+                      className="subtle-icon-btn xs runbook-hover-btn"
+                      onClick={() => onMovePinnedCommand(project.id, item.id, 'up')}
+                      disabled={idx === 0}
+                      title="Move up"
+                    >
+                      <ArrowUp size={10} />
+                    </button>
+                    <button
+                      className="subtle-icon-btn xs runbook-hover-btn"
+                      onClick={() => onMovePinnedCommand(project.id, item.id, 'down')}
+                      disabled={idx === project.pinnedCommands.length - 1}
+                      title="Move down"
+                    >
+                      <ArrowDown size={10} />
+                    </button>
+                    <button
+                      className="subtle-icon-btn xs runbook-hover-btn"
+                      onClick={() => handleStartEdit(item)}
+                      title="Edit command"
+                    >
+                      <Pencil size={10} />
+                    </button>
+                    <button
+                      className="subtle-icon-btn xs danger runbook-hover-btn"
+                      onClick={() => onRemovePinnedCommand(project.id, item.id)}
                       title="Remove pinned command"
                     >
                       <X size={11} />
@@ -151,7 +252,7 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
               </div>
               <div className="runbook-list">
                 {npmEntries.map(([name, script]) => (
-                  <button
+                  <div
                     key={name}
                     className="runbook-row"
                     onClick={() => onRunCommand(`npm run ${name}`)}
@@ -161,10 +262,19 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
                       <span className="runbook-label">{name}</span>
                       <span className="runbook-code">{script}</span>
                     </div>
-                    <span className="run-indicator">
-                      <Play size={11} />
-                    </span>
-                  </button>
+                    <div className="runbook-row-actions" onClick={(e) => e.stopPropagation()}>
+                      <span className="run-indicator">
+                        <Play size={11} />
+                      </span>
+                      <button
+                        className="subtle-icon-btn xs runbook-hover-btn"
+                        onClick={() => onRunCommandInNewTab(`npm run ${name}`, name)}
+                        title="Run in new tab"
+                      >
+                        <SquarePlus size={11} />
+                      </button>
+                    </div>
+                  </div>
                 ))}
               </div>
             </section>
@@ -181,7 +291,7 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
                   { label: 'run', cmd: 'dotnet run' },
                   { label: 'test', cmd: 'dotnet test' },
                 ].map((item) => (
-                  <button
+                  <div
                     key={item.label}
                     className="runbook-row"
                     onClick={() => onRunCommand(item.cmd)}
@@ -190,10 +300,54 @@ export const ProjectDrawer: React.FC<ProjectDrawerProps> = ({
                       <span className="runbook-label">{item.label}</span>
                       <span className="runbook-code">{item.cmd}</span>
                     </div>
-                    <span className="run-indicator">
-                      <Play size={11} />
-                    </span>
-                  </button>
+                    <div className="runbook-row-actions" onClick={(e) => e.stopPropagation()}>
+                      <span className="run-indicator">
+                        <Play size={11} />
+                      </span>
+                      <button
+                        className="subtle-icon-btn xs runbook-hover-btn"
+                        onClick={() => onRunCommandInNewTab(item.cmd, item.label)}
+                        title="Run in new tab"
+                      >
+                        <SquarePlus size={11} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          {pythonItems.length > 0 && (
+            <section className="drawer-section">
+              <div className="drawer-subheader">
+                <span>Python</span>
+              </div>
+              <div className="runbook-list">
+                {pythonItems.map((item) => (
+                  <div
+                    key={item.label}
+                    className="runbook-row"
+                    onClick={() => onRunCommand(item.cmd)}
+                    title={item.cmd}
+                  >
+                    <div className="runbook-row-text">
+                      <span className="runbook-label">{item.label}</span>
+                      <span className="runbook-code">{item.cmd}</span>
+                    </div>
+                    <div className="runbook-row-actions" onClick={(e) => e.stopPropagation()}>
+                      <span className="run-indicator">
+                        <Play size={11} />
+                      </span>
+                      <button
+                        className="subtle-icon-btn xs runbook-hover-btn"
+                        onClick={() => onRunCommandInNewTab(item.cmd, item.label)}
+                        title="Run in new tab"
+                      >
+                        <SquarePlus size={11} />
+                      </button>
+                    </div>
+                  </div>
                 ))}
               </div>
             </section>

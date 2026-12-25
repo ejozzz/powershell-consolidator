@@ -2,6 +2,15 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { ConsolidatorAPI, PersistedState, ShellType } from '../src/types';
 
 const api: ConsolidatorAPI = {
+  app: {
+    getCloseToTray: () => ipcRenderer.invoke('app:getCloseToTray'),
+    setCloseToTray: (enabled: boolean) => ipcRenderer.invoke('app:setCloseToTray', enabled),
+    onCloseToTrayChange: (cb) => {
+      const listener = (_event: Electron.IpcRendererEvent, enabled: boolean) => cb(enabled);
+      ipcRenderer.on('app:close-to-tray-change', listener);
+      return () => ipcRenderer.removeListener('app:close-to-tray-change', listener);
+    },
+  },
   window: {
     minimize: () => ipcRenderer.invoke('window:minimize'),
     maximizeToggle: () => ipcRenderer.invoke('window:maximizeToggle'),
@@ -20,6 +29,8 @@ const api: ConsolidatorAPI = {
     inspect: (folderPath: string) => ipcRenderer.invoke('projects:inspect', folderPath),
     openInExplorer: (folderPath: string) =>
       ipcRenderer.invoke('projects:openInExplorer', folderPath),
+    openInEditor: (folderPath: string) =>
+      ipcRenderer.invoke('projects:openInEditor', folderPath),
   },
   shell: {
     detect: () => ipcRenderer.invoke('shell:detect'),

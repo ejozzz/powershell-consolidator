@@ -30,6 +30,8 @@ export interface ProjectMeta {
   npmScripts: Record<string, string>;
   hasDotnet: boolean;
   hasPython: boolean;
+  hasVenv?: boolean;
+  venvDir?: string | null;
 }
 
 export interface ShellSessionInfo {
@@ -63,12 +65,19 @@ export interface PersistedState {
   windowBounds?: WindowBounds;
   sidebarOpen?: boolean;
   drawerOpen?: boolean;
+  terminalFontSize?: number;
+  closeToTray?: boolean;
   savedTabsByProject?: Record<string, SavedTab[]>;
   activeTabIndexByProject?: Record<string, number>;
   splitTabIndexByProject?: Record<string, number | null>;
 }
 
 export interface ConsolidatorAPI {
+  app: {
+    getCloseToTray: () => Promise<boolean>;
+    setCloseToTray: (enabled: boolean) => Promise<void>;
+    onCloseToTrayChange: (cb: (enabled: boolean) => void) => () => void;
+  };
   window: {
     minimize: () => Promise<void>;
     maximizeToggle: () => Promise<boolean>;
@@ -82,6 +91,7 @@ export interface ConsolidatorAPI {
     pickFolders: () => Promise<string[]>;
     inspect: (folderPath: string) => Promise<ProjectMeta>;
     openInExplorer: (folderPath: string) => Promise<void>;
+    openInEditor: (folderPath: string) => Promise<{ ok: boolean; error?: string }>;
   };
   shell: {
     detect: () => Promise<DetectedShell[]>;

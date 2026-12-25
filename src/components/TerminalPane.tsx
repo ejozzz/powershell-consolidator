@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { Terminal } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { WebLinksAddon } from '@xterm/addon-web-links';
@@ -17,19 +17,35 @@ export type PaneSlot = 'hidden' | 'full' | 'left' | 'right';
 interface TerminalPaneProps {
   sessionId: string;
   engine: ShellEngine;
+  fontSize: number;
   slot: PaneSlot;
   focused?: boolean;
   onFocus?: () => void;
+  onRequestFind?: () => void;
+  onZoomIn?: () => void;
+  onZoomOut?: () => void;
+  onZoomReset?: () => void;
   onRegisterHandle: (sessionId: string, handle: TerminalPaneHandle | null) => void;
   onOutputActivity: (sessionId: string) => void;
+}
+
+interface ContextMenuState {
+  x: number;
+  y: number;
+  hasSelection: boolean;
 }
 
 export const TerminalPane: React.FC<TerminalPaneProps> = ({
   sessionId,
   engine,
+  fontSize,
   slot,
   focused = false,
   onFocus,
+  onRequestFind,
+  onZoomIn,
+  onZoomOut,
+  onZoomReset,
   onRegisterHandle,
   onOutputActivity,
 }) => {
@@ -39,6 +55,7 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   const searchRef = useRef<SearchAddon | null>(null);
   const engineRef = useRef<ShellEngine>(engine);
   const visibleRef = useRef<boolean>(slot !== 'hidden');
+  const [menu, setMenu] = useState<ContextMenuState | null>(null);
 
   const inputBufferRef = useRef<string>('');
   const historyRef = useRef<string[]>([]);
@@ -220,23 +237,18 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       term.write(data);
     });
 
-    const handleContextMenu = async (e: MouseEvent) => {
+    const handleContextMenu = (e: MouseEvent) => {
       e.preventDefault();
-      const selection = term.getSelection();
-      if (selection) {
-        await navigator.clipboard.writeText(selection);
-        term.clearSelection();
-      } else {
-        const clip = await navigator.clipboard.readText();
-        if (clip) {
-          if (engineRef.current === 'pty') {
-            void window.consolidator.shell.write(sessionId, clip);
-          } else {
-            inputBufferRef.current += clip;
-            term.write(clip);
-          }
-        }
-      }
+      e.stopPropagation();
+      const menuW = 180;
+      const menuH = 236;
+      const x = Math.min(e.clientX, window.innerWidth - menuW - 8);
+      const y = Math.min(e.clientY, window.innerHeight - menuH - 8);
+      setMenu({
+        x: Math.max(8, x),
+        y: Math.max(8, y),
+        hasSelection: Boolean(term.getSelection()),
+      });
     };
     container.addEventListener('contextmenu', handleContextMenu);
 
@@ -292,6 +304,62 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
   }, [sessionId]);
 
   useEffect(() => {
+    const term = termRef.current;
+    if (!term) return;
+    if (term.options.fontSize !== fontSize) {
+      term.options.fontSize = fontSize;
+      if (slot !== 'hidden') {
+        requestAnimationFrame(() => {
+          try {
+            fitRef.current?.fit();
+            void window.consolidator.shell.resize(sessionId, term.cols, term.rows);
+          } catch {
+            // ignore
+          }
+        });
+      }
+    }
+  }, [fontSize, slot, sessionId]);
+
+  useEffect(() => {
+    if (!menu) return;
+    const close = () => setMenu(null);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') close();
+    };
+    window.addEventListener('mousedown', close);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      window.removeEventListener('mousedown', close);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menu]);
+
+  const handleCopy = async () => {
+    const sel = termRef.current?.getSelection();
+    if (sel) {
+      await navigator.clipboard.writeText(sel);
+      termRef.current?.clearSelection();
+    }
+    setMenu(null);
+    termRef.current?.focus();
+  };
+
+  const handlePaste = async () => {
+    const clip = await navigator.clipboard.readText();
+    if (clip) {
+      if (engineRef.current === 'pty') {
+        void window.consolidator.shell.write(sessionId, clip);
+      } else {
+        inputBufferRef.current += clip;
+        termRef.current?.write(clip);
+      }
+    }
+    setMenu(null);
+    termRef.current?.focus();
+  };
+
+  useEffect(() => {
     if (slot !== 'hidden' && fitRef.current && termRef.current) {
       requestAnimationFrame(() => {
         try {
@@ -329,6 +397,88 @@ export const TerminalPane: React.FC<TerminalPaneProps> = ({
       }}
     >
       <div ref={containerRef} className="terminal-pane-inner" />
+
+      {menu && (
+        <div
+          className="term-context-menu"
+          style={{ left: menu.x, top: menu.y }}
+          onMouseDown={(e) => e.stopPropagation()}
+        >
+          <button
+            className="term-menu-item"
+            disabled={!menu.hasSelection}
+            onClick={() => void handleCopy()}
+          >
+            <span>Copy</span>
+            <kbd className="kbd">Ctrl+C</kbd>
+          </button>
+          <button className="term-menu-item" onClick={() => void handlePaste()}>
+            <span>Paste</span>
+            <kbd className="kbd">Ctrl+V</kbd>
+          </button>
+          <button
+            className="term-menu-item"
+            onClick={() => {
+              termRef.current?.selectAll();
+              setMenu(null);
+              termRef.current?.focus();
+            }}
+          >
+            <span>Select All</span>
+          </button>
+          <div className="term-menu-sep" />
+          <button
+            className="term-menu-item"
+            onClick={() => {
+              setMenu(null);
+              onRequestFind?.();
+            }}
+          >
+            <span>Find in Output</span>
+          </button>
+          <button
+            className="term-menu-item"
+            onClick={() => {
+              termRef.current?.clear();
+              setMenu(null);
+              termRef.current?.focus();
+            }}
+          >
+            <span>Clear Output</span>
+          </button>
+          <div className="term-menu-sep" />
+          <button
+            className="term-menu-item"
+            onClick={() => {
+              setMenu(null);
+              onZoomIn?.();
+            }}
+          >
+            <span>Zoom In</span>
+            <kbd className="kbd">Ctrl++</kbd>
+          </button>
+          <button
+            className="term-menu-item"
+            onClick={() => {
+              setMenu(null);
+              onZoomOut?.();
+            }}
+          >
+            <span>Zoom Out</span>
+            <kbd className="kbd">Ctrl+-</kbd>
+          </button>
+          <button
+            className="term-menu-item"
+            onClick={() => {
+              setMenu(null);
+              onZoomReset?.();
+            }}
+          >
+            <span>Reset Zoom</span>
+            <kbd className="kbd">Ctrl+0</kbd>
+          </button>
+        </div>
+      )}
     </div>
   );
 };

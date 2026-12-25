@@ -7,6 +7,8 @@ interface StatusBarProps {
   meta: ProjectMeta | undefined;
   activeSession: ShellSessionInfo | null;
   totalRunningShells: number;
+  fontSize: number;
+  onResetFontSize: () => void;
 }
 
 export const StatusBar: React.FC<StatusBarProps> = ({
@@ -14,6 +16,8 @@ export const StatusBar: React.FC<StatusBarProps> = ({
   meta,
   activeSession,
   totalRunningShells,
+  fontSize,
+  onResetFontSize,
 }) => {
   const [copied, setCopied] = useState(false);
 
@@ -57,6 +61,18 @@ export const StatusBar: React.FC<StatusBarProps> = ({
       </div>
 
       <div className="statusbar-right">
+        {fontSize !== 13 && (
+          <>
+            <button
+              className="status-item clickable muted tabular"
+              onClick={onResetFontSize}
+              title="Click to reset terminal font size (Ctrl+0)"
+            >
+              {fontSize}px
+            </button>
+            <span className="status-sep" />
+          </>
+        )}
         {activeSession && (
           <>
             <span className="status-item" title="Active PowerShell runtime">
